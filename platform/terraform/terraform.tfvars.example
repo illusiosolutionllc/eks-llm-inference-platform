@@ -1,0 +1,13 @@
+# Copy to terraform.tfvars (git-ignored) and adjust as needed.
+# Do NOT commit AWS account IDs, ARNs, secrets, or tokens.
+
+aws_region         = "us-east-1"
+aws_profile        = null
+cluster_name       = "eks-llm-inference"
+kubernetes_version = "1.36"
+
+# Optional: lock down the EKS public API endpoint to your workstation CIDR (e.g., ["x.x.x.x/32"]).
+# endpoint_public_access_cidrs = ["0.0.0.0/0"]
+
+# Optional: override the 3 availability zones if spot GPU capacity is better in specific AZs.
+# availability_zones = ["us-east-1a", "us-east-1b", "us-east-1c"]

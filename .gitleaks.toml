@@ -1,0 +1,17 @@
+title = "eks-llm-inference-platform gitleaks config"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "aws-account-id-in-arn"
+description = "AWS 12-digit account ID embedded in an ARN"
+regex = '''arn:aws[a-z-]*:[a-z0-9-]+:[a-z0-9-]*:[0-9]{12}:'''
+keywords = ["arn:aws"]
+
+[allowlist]
+description = "Ignore git-ignored local build/cache directories"
+paths = [
+  '''(^|/)\.terraform/''',
+  '''(^|/)\.venv/''',
+]
