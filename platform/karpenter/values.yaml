@@ -1,0 +1,32 @@
+# Karpenter Helm chart values
+# Chart: oci://public.ecr.aws/karpenter/karpenter (version 1.15.4)
+# Cluster-specific settings (clusterName, clusterEndpoint, interruptionQueue)
+# are passed at install time via --set from Terraform outputs.
+
+serviceAccount:
+  create: true
+  name: karpenter
+
+replicas: 2
+
+nodeSelector:
+  kubernetes.io/os: linux
+  karpenter.sh/controller: "true"
+
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: ScheduleAnyway
+
+controller:
+  image:
+    repository: public.ecr.aws/karpenter/controller
+    tag: "1.15.4"
+    digest: sha256:b3d0fa588cfe130f92ad21eab538cf88ce77fe72a1747b515b42b1b5de0fbedf
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: 1
+      memory: 1Gi

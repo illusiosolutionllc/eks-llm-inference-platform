@@ -1,0 +1,58 @@
+SHELL := /usr/bin/env bash
+.DEFAULT_GOAL := help
+
+TF_DIR := platform/terraform
+AWS_REGION ?= us-east-1
+CLUSTER_NAME ?= eks-llm-inference
+
+.PHONY: help plan up down leftovers kubeconfig lint gpu-smoke
+
+help: ## Show available targets
+	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+plan: ## Initialize Terraform and print execution plan (read-only)
+	terraform -chdir=$(TF_DIR) init -input=false
+	terraform -chdir=$(TF_DIR) plan -input=false -var="aws_region=$(AWS_REGION)"
+
+up: ## Create EKS cluster, Karpenter, spot GPU NodePool, and NVIDIA device plugin (approval-gated)
+	@./scripts/up.sh
+
+down: ## Ordered teardown: workloads -> NodePools -> wait NodeClaims=0 -> terraform destroy -> leftovers
+	@./scripts/down.sh
+
+leftovers: ## List any billable AWS resources with Project=eks-llm-inference-platform (prints nothing when clean)
+	@./scripts/leftovers.sh
+
+kubeconfig: ## Refresh local kubeconfig for the EKS cluster
+	@CLUSTER=$$(terraform -chdir=$(TF_DIR) output -raw cluster_name 2>/dev/null || echo $(CLUSTER_NAME)); \
+	REGION=$$(terraform -chdir=$(TF_DIR) output -raw aws_region 2>/dev/null || echo $(AWS_REGION)); \
+	aws eks update-kubeconfig --region "$$REGION" --name "$$CLUSTER"
+
+lint: ## Run Terraform fmt/validate/tflint, kubeconform + policy checks, and gitleaks secret scan
+	@echo "==> Terraform fmt & validate"
+	terraform fmt -check -recursive $(TF_DIR)
+	terraform -chdir=$(TF_DIR) init -backend=false -input=false >/dev/null
+	terraform -chdir=$(TF_DIR) validate
+	@echo "==> TFLint"
+	tflint --chdir=$(TF_DIR) --init
+	tflint --chdir=$(TF_DIR)
+	@echo "==> Kubernetes & Karpenter manifest validation"
+	./scripts/validate-manifests.sh
+	@echo "==> Shell script lint (shellcheck)"
+	shellcheck scripts/*.sh
+	@echo "==> Secret scan (gitleaks)"
+	gitleaks dir . --config .gitleaks.toml --redact --no-banner
+	gitleaks git . --config .gitleaks.toml --redact --no-banner
+
+gpu-smoke: ## Gate G0: run one-shot nvidia-smi pod on a spot GPU node (prompts before creating GPU node)
+	@echo "This will schedule pod/gpu-smoke-test requesting 1 spot GPU (g5.xlarge or g6.xlarge)."
+	@read -r -p "Launch Gate G0 spot GPU smoke test pod? [y/N] " confirm; \
+	if [[ ! "$$confirm" =~ ^[Yy]$$ ]]; then echo "Aborted."; exit 1; fi; \
+	kubectl delete pod gpu-smoke-test -n default --ignore-not-found >/dev/null 2>&1 || true; \
+	echo "pod_created=$$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
+	kubectl apply -f scripts/g0-gpu-smoke-test.yaml; \
+	echo "Watching NodeClaim & pod startup (timeout 10m)..."; \
+	kubectl wait --for=jsonpath='{.status.phase}'=Succeeded pod/gpu-smoke-test -n default --timeout=10m; \
+	echo "pod_succeeded=$$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
+	kubectl logs pod/gpu-smoke-test -n default; \
+	kubectl delete pod gpu-smoke-test -n default --ignore-not-found
