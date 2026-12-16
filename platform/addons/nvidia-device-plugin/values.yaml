@@ -1,0 +1,29 @@
+# NVIDIA Kubernetes Device Plugin Helm values
+# Chart: nvdp/nvidia-device-plugin (version 0.20.2)
+# Repo:  https://nvidia.github.io/k8s-device-plugin
+
+image:
+  repository: nvcr.io/nvidia/k8s-device-plugin
+  # Pinned by digest per security rules.
+  tag: "v0.20.2@sha256:7673383d44a84bece724d9ca8feeadf4eee69cd46475fdff614cbbca6732d463"
+  pullPolicy: IfNotPresent
+
+# Override the chart's default NFD-based nodeAffinity and target Karpenter GPU nodes explicitly.
+affinity: {}
+
+nodeSelector:
+  workload: gpu-inference
+
+tolerations:
+  - key: CriticalAddonsOnly
+    operator: Exists
+  - key: nvidia.com/gpu
+    operator: Equal
+    value: "true"
+    effect: NoSchedule
+
+# AL2023 NVIDIA AMI configures "nvidia" as the default containerd runtime via nodeadm.
+runtimeClassName: null
+
+gfd:
+  enabled: false

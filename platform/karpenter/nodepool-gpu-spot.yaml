@@ -1,0 +1,47 @@
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: gpu-spot
+spec:
+  template:
+    metadata:
+      labels:
+        workload: gpu-inference
+    spec:
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: gpu
+      taints:
+        - key: nvidia.com/gpu
+          value: "true"
+          effect: NoSchedule
+      requirements:
+        # HARD RULE: GPU capacity is spot only. Never allow on-demand GPU instances.
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values:
+            - spot
+        # Both g5.xlarge (A10G, 24 GB) and g6.xlarge (L4, 24 GB) have 4 vCPUs.
+        - key: node.kubernetes.io/instance-type
+          operator: In
+          values:
+            - g5.xlarge
+            - g6.xlarge
+        - key: kubernetes.io/arch
+          operator: In
+          values:
+            - amd64
+        - key: kubernetes.io/os
+          operator: In
+          values:
+            - linux
+      # Safety net so a forgotten GPU node cannot live indefinitely.
+      expireAfter: 24h
+  # HARD RULE: Never exceed the approved 8-vCPU G/VT spot quota.
+  limits:
+    cpu: "8"
+  disruption:
+    # Consolidate only empty GPU nodes so a running benchmark is never disrupted.
+    consolidationPolicy: WhenEmpty
+    consolidateAfter: 60s

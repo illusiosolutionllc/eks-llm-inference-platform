@@ -1,0 +1,31 @@
+# Gate G0 smoke test pod: requests 1 spot GPU, runs nvidia-smi, then exits.
+# Image: nvcr.io/nvidia/cuda:12.9.1-base-ubuntu24.04 (pinned by digest)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-smoke-test
+  namespace: default
+  labels:
+    app: gpu-smoke-test
+spec:
+  restartPolicy: Never
+  nodeSelector:
+    workload: gpu-inference
+  tolerations:
+    - key: nvidia.com/gpu
+      operator: Equal
+      value: "true"
+      effect: NoSchedule
+  containers:
+    - name: nvidia-smi
+      image: nvcr.io/nvidia/cuda@sha256:29e5e3425e2e0f5a4e97c9fb4695ba4887cd78210a43cf94c3bcafc6ab01c5e6
+      command: ["nvidia-smi"]
+      resources:
+        requests:
+          cpu: "500m"
+          memory: "512Mi"
+          nvidia.com/gpu: "1"
+        limits:
+          cpu: "1"
+          memory: "1Gi"
+          nvidia.com/gpu: "1"
