@@ -1,0 +1,614 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://illusio.com/schemas/eks-llm-inference-platform/bench-result-v1.0.0.json",
+  "title": "EKS LLM Inference Platform Benchmark Result",
+  "description": "Schema for immutable raw JSON files emitted by bench/harness/ for serving benchmarks (vllm bench serve).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "run_id",
+    "outcome",
+    "provenance",
+    "engine",
+    "workload",
+    "prices",
+    "spot_events",
+    "metrics",
+    "sla_evaluation"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0.0",
+      "description": "Result schema semantic version."
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[0-9]{8}T[0-9]{6}Z-[a-z0-9._-]+$",
+      "description": "Unique run identifier prefixed with UTC timestamp (e.g. 20261226T140000Z-g5xl-short-chat-c64-t1)."
+    },
+    "outcome": {
+      "type": "string",
+      "enum": ["ok", "failed", "interrupted"],
+      "description": "Final run outcome. Failed and spot-interrupted runs are always recorded, never dropped."
+    },
+    "failure_reason": {
+      "type": ["string", "null"],
+      "description": "Explanation when outcome is 'failed' or 'interrupted'; null when outcome is 'ok'."
+    },
+    "rerun_of": {
+      "type": ["string", "null"],
+      "description": "Optional prior run_id if this run replaced a >10% spread or interrupted trial."
+    },
+    "superseded_by": {
+      "type": ["string", "null"],
+      "description": "Optional later run_id if this trial was superseded by a rerun."
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "region",
+        "availability_zone",
+        "instance_type",
+        "capacity_type",
+        "ami_id",
+        "kubernetes_version",
+        "karpenter_version",
+        "gpu_name",
+        "gpu_driver_version",
+        "image_digest",
+        "chart_version",
+        "model_id",
+        "model_revision",
+        "repo_commit_sha",
+        "command_line",
+        "started_at_utc",
+        "ended_at_utc"
+      ],
+      "properties": {
+        "region": {
+          "type": "string",
+          "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$",
+          "description": "AWS region (e.g. us-east-1)."
+        },
+        "availability_zone": {
+          "type": "string",
+          "pattern": "^[a-z]{2}-[a-z]+-[0-9]+[a-z]$",
+          "description": "AWS availability zone where the GPU node ran (e.g. us-east-1a)."
+        },
+        "instance_type": {
+          "type": "string",
+          "enum": ["g5.xlarge", "g6.xlarge"],
+          "description": "EC2 GPU instance type (4 vCPUs each; fits within 8-vCPU spot quota)."
+        },
+        "capacity_type": {
+          "type": "string",
+          "const": "spot",
+          "description": "HARD RULE: GPU capacity must always be 'spot'."
+        },
+        "ami_id": {
+          "type": "string",
+          "pattern": "^ami-[0-9a-f]{8,17}$",
+          "description": "Exact EC2 AMI ID launched by Karpenter."
+        },
+        "kubernetes_version": {
+          "type": "string",
+          "minLength": 1,
+          "description": "EKS server Kubernetes version (e.g. v1.36.x-eks-...)."
+        },
+        "karpenter_version": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Pinned Karpenter chart/controller version (e.g. 1.15.4)."
+        },
+        "gpu_name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "GPU product name from nvidia-smi (e.g. NVIDIA A10G, NVIDIA L4)."
+        },
+        "gpu_driver_version": {
+          "type": "string",
+          "minLength": 1,
+          "description": "NVIDIA driver version from nvidia-smi."
+        },
+        "image_digest": {
+          "type": "string",
+          "pattern": "^[^\\s]+@sha256:[0-9a-f]{64}$",
+          "description": "Full digest-pinned vLLM container image reference."
+        },
+        "chart_version": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Version of platform/charts/vllm Helm chart."
+        },
+        "model_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Hugging Face model identifier (e.g. Qwen/Qwen2.5-1.5B-Instruct)."
+        },
+        "model_revision": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact Hugging Face model commit SHA or revision loaded by vLLM."
+        },
+        "repo_commit_sha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$",
+          "description": "Full 40-char Git commit SHA of eks-llm-inference-platform."
+        },
+        "command_line": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Exact argv passed to vllm bench serve."
+        },
+        "started_at_utc": {
+          "type": "string",
+          "format": "date-time",
+          "description": "UTC ISO-8601 timestamp when the benchmark run started."
+        },
+        "ended_at_utc": {
+          "type": "string",
+          "format": "date-time",
+          "description": "UTC ISO-8601 timestamp when the benchmark run ended."
+        }
+      }
+    },
+    "engine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "vllm_server_version",
+        "vllm_client_version",
+        "max_num_seqs",
+        "max_num_batched_tokens",
+        "gpu_memory_utilization",
+        "max_model_len",
+        "dtype",
+        "enable_prefix_caching",
+        "kv_cache_size_tokens"
+      ],
+      "properties": {
+        "vllm_server_version": {
+          "type": "string",
+          "minLength": 1,
+          "description": "vLLM version reported by the serving pod."
+        },
+        "vllm_client_version": {
+          "type": "string",
+          "minLength": 1,
+          "description": "vLLM version reported by the benchmark client pod (must match server)."
+        },
+        "max_num_seqs": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Resolved --max-num-seqs value on the vLLM server."
+        },
+        "max_num_batched_tokens": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Resolved --max-num-batched-tokens value on the vLLM server."
+        },
+        "gpu_memory_utilization": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "description": "Configured --gpu-memory-utilization fraction."
+        },
+        "max_model_len": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Configured --max-model-len context length."
+        },
+        "dtype": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Configured --dtype (e.g. bfloat16, float16, auto)."
+        },
+        "enable_prefix_caching": {
+          "type": "boolean",
+          "description": "Whether automatic prefix caching is enabled on the vLLM server."
+        },
+        "kv_cache_size_tokens": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "Total KV cache capacity in tokens parsed from vLLM startup logs (null only if startup failed)."
+        },
+        "kv_cache_max_concurrency": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "description": "Maximum concurrency for max_model_len tokens per request logged by vLLM at startup."
+        },
+        "kv_cache_startup_log_line": {
+          "type": ["string", "null"],
+          "description": "Verbatim vLLM startup log line reporting KV cache size."
+        }
+      }
+    },
+    "workload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "dataset_name",
+        "input_tokens",
+        "output_tokens",
+        "load_mode",
+        "num_prompts",
+        "num_warmups",
+        "seed",
+        "ignore_eos",
+        "trial_index",
+        "trial_count",
+        "goodput_targets_ms"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "enum": ["short-chat", "long-context", "shared-prefix"],
+          "description": "Canonical METHOD.md workload name."
+        },
+        "dataset_name": {
+          "type": "string",
+          "enum": ["random", "prefix_repetition"],
+          "description": "vllm bench serve --dataset-name value."
+        },
+        "input_tokens": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Total input tokens per request (for shared-prefix: prefix_tokens + suffix_tokens)."
+        },
+        "prefix_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Shared prefix token length (1024 for shared-prefix, 0 for random)."
+        },
+        "suffix_tokens": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "Unique suffix token length for prefix_repetition (256 for shared-prefix)."
+        },
+        "num_prefixes": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "description": "Value of --prefix-repetition-num-prefixes (1 for shared-prefix)."
+        },
+        "output_tokens": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Target output tokens per request."
+        },
+        "load_mode": {
+          "type": "string",
+          "enum": ["closed_loop", "open_loop_poisson", "open_loop_ramp_up"],
+          "description": "Traffic generation mode."
+        },
+        "max_concurrency": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "description": "Value of --max-concurrency for closed_loop runs; null for pure open-loop runs."
+        },
+        "request_rate_rps": {
+          "type": ["number", "null"],
+          "exclusiveMinimum": 0,
+          "description": "Value of --request-rate for open_loop_poisson runs; null for inf/closed_loop or ramp_up."
+        },
+        "burstiness": {
+          "type": ["number", "null"],
+          "exclusiveMinimum": 0,
+          "description": "Value of --burstiness (1.0 for Poisson arrivals in open-loop runs)."
+        },
+        "ramp_up_strategy": {
+          "type": ["string", "null"],
+          "enum": ["linear", "exponential", null],
+          "description": "Value of --ramp-up-strategy when load_mode is open_loop_ramp_up."
+        },
+        "ramp_up_start_rps": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "Value of --ramp-up-start-rps when using ramp-up."
+        },
+        "ramp_up_end_rps": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "description": "Value of --ramp-up-end-rps when using ramp-up."
+        },
+        "num_prompts": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Value of --num-prompts (excludes warmup requests)."
+        },
+        "num_warmups": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Value of --num-warmups (warmup requests stay out of reported metrics)."
+        },
+        "seed": {
+          "type": "integer",
+          "description": "Value of --seed passed to vllm bench serve."
+        },
+        "ignore_eos": {
+          "type": "boolean",
+          "const": true,
+          "description": "Must be true so generated outputs match exact configured output_tokens."
+        },
+        "trial_index": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "1-based index of this trial within the setting's trial group."
+        },
+        "trial_count": {
+          "type": "integer",
+          "minimum": 3,
+          "description": "Planned number of trials for this setting (minimum 3 per METHOD.md)."
+        },
+        "goodput_targets_ms": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ttft", "tpot"],
+          "properties": {
+            "ttft": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "TTFT SLA bound in milliseconds (500 for short-chat/shared-prefix, 2000 for long-context)."
+            },
+            "tpot": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "TPOT SLA bound in milliseconds (30 for short-chat/shared-prefix, 100 for long-context)."
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "load_mode": { "const": "closed_loop" } } },
+          "then": {
+            "required": ["max_concurrency"],
+            "properties": {
+              "max_concurrency": { "type": "integer", "minimum": 1 },
+              "request_rate_rps": { "type": "null" },
+              "ramp_up_strategy": { "type": "null" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "load_mode": { "const": "open_loop_poisson" } } },
+          "then": {
+            "required": ["request_rate_rps", "burstiness"],
+            "properties": {
+              "request_rate_rps": { "type": "number", "exclusiveMinimum": 0 },
+              "burstiness": { "const": 1.0 },
+              "ramp_up_strategy": { "type": "null" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "load_mode": { "const": "open_loop_ramp_up" } } },
+          "then": {
+            "required": ["ramp_up_strategy", "ramp_up_start_rps", "ramp_up_end_rps", "burstiness"],
+            "properties": {
+              "request_rate_rps": { "type": "null" },
+              "ramp_up_strategy": { "enum": ["linear", "exponential"] },
+              "ramp_up_start_rps": { "type": "integer", "minimum": 0 },
+              "ramp_up_end_rps": { "type": "integer", "minimum": 1 }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "dataset_name": { "const": "prefix_repetition" } } },
+          "then": {
+            "required": ["prefix_tokens", "suffix_tokens", "num_prefixes"],
+            "properties": {
+              "prefix_tokens": { "type": "integer", "minimum": 1 },
+              "suffix_tokens": { "type": "integer", "minimum": 1 },
+              "num_prefixes": { "type": "integer", "minimum": 1 }
+            }
+          }
+        }
+      ]
+    },
+    "prices": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "currency",
+        "spot_price_start_usd_hr",
+        "spot_price_end_usd_hr",
+        "spot_price_source",
+        "on_demand_price_usd_hr",
+        "on_demand_price_source",
+        "retrieved_at_utc"
+      ],
+      "properties": {
+        "currency": {
+          "type": "string",
+          "const": "USD"
+        },
+        "spot_price_start_usd_hr": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "EC2 Spot hourly price for the exact instance_type + AZ at run start."
+        },
+        "spot_price_end_usd_hr": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "EC2 Spot hourly price for the exact instance_type + AZ at run end."
+        },
+        "spot_price_source": {
+          "type": "string",
+          "minLength": 1,
+          "description": "CLI/API source used for spot prices (e.g. aws ec2 describe-spot-price-history)."
+        },
+        "on_demand_price_usd_hr": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "On-demand Linux hourly price for the same region + instance_type (Price List lookup only; capacity stays spot)."
+        },
+        "on_demand_price_source": {
+          "type": "string",
+          "minLength": 1,
+          "description": "API source used for on-demand lookup (e.g. aws pricing get-products)."
+        },
+        "retrieved_at_utc": {
+          "type": "string",
+          "format": "date-time",
+          "description": "UTC ISO-8601 timestamp when live prices were fetched."
+        }
+      }
+    },
+    "spot_events": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "interruptions",
+        "insufficient_capacity_failures",
+        "minutes_of_work_redone"
+      ],
+      "properties": {
+        "interruptions": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of EC2 spot interruption notices/terminations affecting this run."
+        },
+        "insufficient_capacity_failures": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of Karpenter NodeClaim launches that failed due to lack of spot capacity."
+        },
+        "minutes_of_work_redone": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Wall-clock minutes of benchmark work redone due to spot interruptions or capacity failures."
+        },
+        "events": {
+          "type": "array",
+          "description": "Optional chronological log of spot interruption or capacity failure events.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["timestamp_utc", "event_type", "detail"],
+            "properties": {
+              "timestamp_utc": { "type": "string", "format": "date-time" },
+              "event_type": {
+                "type": "string",
+                "enum": ["spot_interruption", "insufficient_capacity", "node_eviction"]
+              },
+              "detail": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
+    "metrics": {
+      "type": ["object", "null"],
+      "description": "Summary metrics emitted by vllm bench serve --save-result. May be null only when outcome is 'failed' or 'interrupted' before metrics were produced.",
+      "additionalProperties": false,
+      "required": [
+        "duration_s",
+        "completed",
+        "failed",
+        "total_input_tokens",
+        "total_output_tokens",
+        "request_throughput_rps",
+        "request_goodput_rps",
+        "output_throughput_tok_s",
+        "total_token_throughput_tok_s",
+        "ttft_ms",
+        "tpot_ms",
+        "itl_ms",
+        "e2el_ms"
+      ],
+      "properties": {
+        "duration_s": { "type": "number", "exclusiveMinimum": 0 },
+        "completed": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "total_input_tokens": { "type": "integer", "minimum": 0 },
+        "total_output_tokens": { "type": "integer", "minimum": 0 },
+        "request_throughput_rps": { "type": "number", "minimum": 0 },
+        "request_goodput_rps": {
+          "type": "number",
+          "minimum": 0,
+          "description": "vllm bench serve request_goodput (req/s meeting per-request --goodput targets)."
+        },
+        "output_throughput_tok_s": { "type": "number", "minimum": 0 },
+        "total_token_throughput_tok_s": { "type": "number", "minimum": 0 },
+        "max_output_tokens_per_s": { "type": ["number", "null"], "minimum": 0 },
+        "max_concurrent_requests": { "type": ["integer", "null"], "minimum": 0 },
+        "ttft_ms": { "$ref": "#/$defs/latency_stats_ms" },
+        "tpot_ms": { "$ref": "#/$defs/latency_stats_ms" },
+        "itl_ms": { "$ref": "#/$defs/latency_stats_ms" },
+        "e2el_ms": { "$ref": "#/$defs/latency_stats_ms" }
+      }
+    },
+    "sla_evaluation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "meets_p95_ttft",
+        "meets_p95_tpot",
+        "meets_all_p95_targets"
+      ],
+      "properties": {
+        "meets_p95_ttft": {
+          "type": "boolean",
+          "description": "True iff metrics.ttft_ms.p95 <= workload.goodput_targets_ms.ttft."
+        },
+        "meets_p95_tpot": {
+          "type": "boolean",
+          "description": "True iff metrics.tpot_ms.p95 <= workload.goodput_targets_ms.tpot."
+        },
+        "meets_all_p95_targets": {
+          "type": "boolean",
+          "description": "True iff outcome == 'ok', meets_p95_ttft, and meets_p95_tpot."
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "outcome": { "const": "ok" } } },
+      "then": {
+        "properties": {
+          "metrics": { "type": "object" },
+          "failure_reason": { "type": "null" }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "outcome": { "enum": ["failed", "interrupted"] } } },
+      "then": {
+        "required": ["failure_reason"],
+        "properties": {
+          "failure_reason": { "type": "string", "minLength": 1 },
+          "sla_evaluation": {
+            "properties": {
+              "meets_all_p95_targets": { "const": false }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "latency_stats_ms": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mean", "median", "std", "p50", "p95", "p99"],
+      "properties": {
+        "mean": { "type": "number", "minimum": 0 },
+        "median": { "type": "number", "minimum": 0 },
+        "std": { "type": "number", "minimum": 0 },
+        "p50": { "type": "number", "minimum": 0 },
+        "p95": { "type": "number", "minimum": 0 },
+        "p99": { "type": "number", "minimum": 0 }
+      }
+    }
+  }
+}

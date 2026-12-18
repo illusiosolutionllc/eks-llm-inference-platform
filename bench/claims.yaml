@@ -1,0 +1,19 @@
+# Published Claims Ledger (bench/claims.yaml)
+#
+# Every number published on theillusio.com, README.md, or any report/post MUST
+# have an entry here tracing directly to an immutable raw JSON file in
+# bench/results/ (checksummed in bench/results/MANIFEST.sha256 on each release).
+#
+# Required fields per claim entry:
+#   - id:           Unique claim identifier (e.g. CLAIM-001)
+#   - claim:        Exact published statement and value (with units and scenario if cold-start)
+#   - proof_label:  One of: open-benchmark | measured-baseline | measured-target | demo-data | target-unmeasured
+#   - run_id:       Exact run_id from the raw JSON file (or list of 3 trial run_ids)
+#   - raw_file:     Repo-relative path to the raw JSON file under bench/results/ (or list)
+#   - scenario:     Optional (required for cold-start claims: fresh-node | warm-node | warm-node-s3-mountpoint)
+#   - verified_at:  UTC date (YYYY-MM-DD) when checked against MANIFEST.sha256
+#
+# Status: Method published prior to Benchmark #0 — no benchmark results exist yet.
+
+schema_version: "1.0.0"
+claims: []
