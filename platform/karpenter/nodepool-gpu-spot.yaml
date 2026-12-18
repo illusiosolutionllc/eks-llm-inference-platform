@@ -17,11 +17,14 @@ spec:
           value: "true"
           effect: NoSchedule
       requirements:
-        # HARD RULE: GPU capacity is spot only. Never allow on-demand GPU instances.
+        # Prefer EC2 Spot (Karpenter chooses cheapest available first); fall back to
+        # on-demand when spot capacity is unavailable in us-east-1 (approved Dec 18 Gate G0 fallback,
+        # capped tightly at 8 vCPUs total and auto-terminated 60s after becoming empty).
         - key: karpenter.sh/capacity-type
           operator: In
           values:
             - spot
+            - on-demand
         # Both g5.xlarge (A10G, 24 GB) and g6.xlarge (L4, 24 GB) have 4 vCPUs.
         - key: node.kubernetes.io/instance-type
           operator: In

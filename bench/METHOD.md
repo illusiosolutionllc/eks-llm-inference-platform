@@ -57,15 +57,13 @@ Server and benchmark client pods **always run the exact same digest-pinned vLLM 
 - **`Qwen/Qwen2.5-1.5B-Instruct`** (exact Hugging Face commit SHA recorded in `provenance.model_revision`).
 - Additional larger models (e.g., 7B/8B class) follow the identical harness and schema once Benchmark #0 is tagged `v0`.
 
-### Instance types (spot only, 8 vCPU quota ceiling)
-Capacity is strictly **EC2 Spot** (`karpenter.sh/capacity-type: spot`, NodePool `limits.cpu: "8"`). Each instance type is benchmarked individually on a dedicated 1-GPU node (`4 vCPUs`):
+### Instance types (8 vCPU quota ceiling; Spot-first with On-Demand fallback)
+Karpenter's `gpu-spot` NodePool prefers **EC2 Spot** (cheapest available offering first) and falls back to **On-Demand** when Spot capacity is exhausted in `us-east-1` (approved Dec 18 Gate G0 fallback, capped strictly at `limits.cpu: "8"` across both capacity types, with automatic node termination 60 s after becoming empty). Every raw JSON records the actual `capacity_type` (`"spot"` or `"on-demand"`) provisioned alongside both live Spot and On-Demand hourly prices so cost comparisons stay transparent.
 
-| Instance Type | GPU | GPU VRAM | vCPUs | Capacity Type |
+| Instance Type | GPU | GPU VRAM | vCPUs | Capacity Policy |
 | --- | --- | --- | --- | --- |
-| `g5.xlarge` | 1x NVIDIA A10G | 24 GiB | 4 | `spot` only |
-| `g6.xlarge` | 1x NVIDIA L4 | 24 GiB | 4 | `spot` only |
-
-> **Never request on-demand GPU capacity.** On-demand hourly prices are fetched read-only via the AWS Price List API solely for spot-vs-on-demand cost comparison.
+| `g5.xlarge` | 1x NVIDIA A10G | 24 GiB | 4 | `spot` preferred, `on-demand` fallback |
+| `g6.xlarge` | 1x NVIDIA L4 | 24 GiB | 4 | `spot` preferred, `on-demand` fallback |
 
 ---
 

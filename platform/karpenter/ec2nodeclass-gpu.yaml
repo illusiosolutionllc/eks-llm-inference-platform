@@ -4,11 +4,12 @@ metadata:
   name: gpu
 spec:
   amiFamily: AL2023
-  # Use al2023@latest while building; pin to an exact al2023@vYYYYMMDD version once Gate G0 passes.
+  # Pinned after Gate G0 verification on 2026-12-18 (resolved to ami-06cbd68e90158f1e7 /
+  # amazon-eks-node-al2023-x86_64-nvidia-1.36-v20261216).
   # For GPU instance types, Karpenter selects the EKS-optimized AL2023 NVIDIA AMI variant
   # (includes NVIDIA driver + NVIDIA Container Toolkit, but not the Kubernetes device plugin).
   amiSelectorTerms:
-    - alias: al2023@latest
+    - alias: al2023@v20261216
   role: KarpenterNodeRole-eks-llm-inference
   subnetSelectorTerms:
     - tags:

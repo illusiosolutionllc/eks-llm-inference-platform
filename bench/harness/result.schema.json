@@ -85,8 +85,8 @@
         },
         "capacity_type": {
           "type": "string",
-          "const": "spot",
-          "description": "HARD RULE: GPU capacity must always be 'spot'."
+          "enum": ["spot", "on-demand"],
+          "description": "Actual EC2 capacity type launched by Karpenter ('spot' preferred; 'on-demand' fallback when spot is unavailable, capped at 8 vCPUs total)."
         },
         "ami_id": {
           "type": "string",

@@ -181,9 +181,15 @@ def test_valid_interrupted_run_without_metrics():
     validate_result(r)
 
 
-def test_rejects_on_demand_capacity():
+def test_valid_on_demand_fallback_capacity():
     r = _sample_ok_result()
     r["provenance"]["capacity_type"] = "on-demand"
+    validate_result(r)
+
+
+def test_rejects_invalid_capacity_type():
+    r = _sample_ok_result()
+    r["provenance"]["capacity_type"] = "reserved"
     with pytest.raises(ValidationError):
         validate_result(r)
 
