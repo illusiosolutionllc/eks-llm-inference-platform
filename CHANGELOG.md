@@ -2,6 +2,18 @@
 
 All notable changes are recorded as three dated lines per task: what changed, what was measured, and what is next.
 
+## 2026-12-18 — Milestone 1.6: Own vLLM Helm chart and in-cluster chat verification
+
+- **Changed:** Built digest-pinned `platform/charts/vllm/` (`vllm/vllm-openai:v0.35.0@sha256:626d4b15...`, `values.yaml`, `values-g5xl.yaml`, `values-g6xl.yaml`, flags `README.md`, `enableServiceLinks: false`, `progressDeadlineSeconds: 1200`, `strategy: Recreate`, `/dev/shm` memory volume, optional `HF_TOKEN` Secret), added `helm lint` + `kubeconform` + digest checks to `scripts/validate-manifests.sh`, and recorded the run in `docs/runs/2026-12-18-m16-vllm.md`.
+- **Measured:** On `g5.xlarge` (NVIDIA A10G, `us-east-1c`), fresh-node pull of the 9.998 GB image took `5m 23.7s`; warm-node boot reached `/health` Ready in `95s` (`13.54s` weights download, `32.71s` engine init, `591,872` KV cache tokens / `144.50x` max concurrency at 4,096 tokens), and in-cluster `POST /v1/chat/completions` returned `HTTP 200` in `222.2 ms`. Uninstalled `vllm` immediately afterwards.
+- **Next:** Run `make down && make leftovers` upon Bijay's confirmation to tear down all 87 Terraform resources to zero cost, then draft `ai-spend-checks/SPEC.md` and proceed to Milestone 2.1 (`make cold-start`).
+
+## 2026-12-18 — Milestone 1.1–1.4 (Gate G0): Live EKS cluster, Karpenter, and first GPU pod
+
+- **Changed:** Enabled `enable_inline_policy = true` in `platform/terraform/karpenter.tf` (resolves AWS 6,144-char managed policy limit), pinned `al2023@v20261216` in `platform/karpenter/ec2nodeclass-gpu.yaml`, enabled Bijay-approved Spot-first with On-Demand fallback (`limits.cpu: "8"`) in `platform/karpenter/nodepool-gpu-spot.yaml`, `scripts/validate-manifests.sh`, `bench/METHOD.md`, and `bench/harness/result.schema.json`, and logged Gate G0 in `docs/runs/2026-12-18-g0.md`.
+- **Measured:** Attempt 1 (`spot` only across `us-east-1a/b/c`) hit 4 consecutive `InsufficientInstanceCapacity` failures (`g5.xlarge`/`g6.xlarge` Spot Placement Score `1/10`). Attempt 2 (`g6.xlarge`, `on-demand` fallback, `us-east-1c`, NVIDIA L4 24 GB, driver `580.196.11`, CUDA `13.0`) passed `nvidia-smi` in **62 s** from pod creation (`17:34:47Z` → `17:35:49Z`), with Karpenter initiating EC2 termination at `17:37:33Z` (`2m 32s` billable GPU runtime).
+- **Next:** Run `make down && make leftovers` after Bijay approves the destroy plan (or proceed to Milestone 1.6 vLLM Helm chart while the cluster is warm).
+
 ## 2026-12-18 — Milestone 1.5 (Dec 18 update items 1–10): METHOD.md draft, result schema, claims ledger
 
 - **Changed:** Authored `bench/METHOD.md` (verified against pinned `vllm` `v0.35.0` `@sha256:626d4b15...` with MLPerf p95 TTFT/TPOT bounds, `prefix_repetition` 1024+256/128 shared-prefix workload, concurrency sweep past 32 to 64/128/256, `--goodput`/`--seed`/`--ignore-eos`/`--num-warmups`, open-loop Poisson and ramp-up modes, median/min–max reporting and >10% rerun policy), `bench/harness/result.schema.json` (`schema_version: "1.0.0"` with full provenance, engine, spot start/end + on-demand price lookup, and spot events), `bench/harness/validate_result.py` + unit tests, and `bench/claims.yaml`.

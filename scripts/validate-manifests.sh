@@ -82,25 +82,38 @@ kubeconform -strict -summary \
   -schema-location default \
   "$TMP_DIR/nvidia-dp-rendered.yaml"
 
-echo "--> Checking hard platform policy invariants (spot-only, <=8 vCPUs, tags, digest pinning)..."
+echo "--> Linting & validating local vLLM Helm chart (default, g5xl, g6xl)..."
+helm lint --strict "$ROOT_DIR/platform/charts/vllm"
+helm template vllm "$ROOT_DIR/platform/charts/vllm" --namespace inference > "$TMP_DIR/vllm-default.yaml"
+helm template vllm "$ROOT_DIR/platform/charts/vllm" --namespace inference -f "$ROOT_DIR/platform/charts/vllm/values-g5xl.yaml" > "$TMP_DIR/vllm-g5xl.yaml"
+helm template vllm "$ROOT_DIR/platform/charts/vllm" --namespace inference -f "$ROOT_DIR/platform/charts/vllm/values-g6xl.yaml" > "$TMP_DIR/vllm-g6xl.yaml"
+kubeconform -strict -summary \
+  -schema-location default \
+  "$TMP_DIR/vllm-default.yaml" \
+  "$TMP_DIR/vllm-g5xl.yaml" \
+  "$TMP_DIR/vllm-g6xl.yaml"
+
+echo "--> Checking hard platform policy invariants (spot-first, <=8 vCPUs, tags, digest pinning)..."
 uv run --no-project --with pyyaml python - \
   "$ROOT_DIR/platform/karpenter/nodepool-gpu-spot.yaml" \
   "$ROOT_DIR/platform/karpenter/ec2nodeclass-gpu.yaml" \
   "$ROOT_DIR/scripts/g0-gpu-smoke-test.yaml" \
   "$TMP_DIR/karpenter-rendered.yaml" \
-  "$TMP_DIR/nvidia-dp-rendered.yaml" <<'PY'
+  "$TMP_DIR/nvidia-dp-rendered.yaml" \
+  "$TMP_DIR/vllm-default.yaml" <<'PY'
 import sys
 import yaml
 
-np_path, nc_path, smoke_path, karpenter_rendered, nvdp_rendered = sys.argv[1:6]
+np_path, nc_path, smoke_path, karpenter_rendered, nvdp_rendered, vllm_rendered = sys.argv[1:7]
 
 with open(np_path, encoding="utf-8") as fh:
     np = yaml.safe_load(fh)
 
 reqs = {r["key"]: r for r in np["spec"]["template"]["spec"]["requirements"]}
 cap = reqs.get("karpenter.sh/capacity-type", {})
-assert cap.get("operator") == "In" and cap.get("values") == ["spot"], (
-    f"GPU NodePool must allow ONLY spot capacity, got: {cap}"
+allowed_caps = set(cap.get("values", []))
+assert cap.get("operator") == "In" and "spot" in allowed_caps and allowed_caps <= {"spot", "on-demand"}, (
+    f"GPU NodePool must include spot and only allow spot/on-demand fallback, got: {cap}"
 )
 inst = reqs.get("node.kubernetes.io/instance-type", {})
 assert inst.get("operator") == "In" and set(inst.get("values", [])) <= {"g5.xlarge", "g6.xlarge"}, (
@@ -138,7 +151,7 @@ def collect_images(path):
                     imgs.append((path, doc.get("metadata", {}).get("name"), c["image"]))
     return imgs
 
-for manifest in (smoke_path, karpenter_rendered, nvdp_rendered):
+for manifest in (smoke_path, karpenter_rendered, nvdp_rendered, vllm_rendered):
     images = collect_images(manifest)
     assert images, f"Expected at least one container image in {manifest}"
     for path, name, img in images:

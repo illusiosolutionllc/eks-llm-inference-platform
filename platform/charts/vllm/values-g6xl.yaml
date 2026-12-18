@@ -1,0 +1,13 @@
+# Instance-specific overrides for g6.xlarge (1x NVIDIA L4, 24 GiB VRAM, 4 vCPUs, 16 GiB RAM)
+
+nodeSelector:
+  workload: gpu-inference
+  node.kubernetes.io/instance-type: g6.xlarge
+
+engine:
+  dtype: "bfloat16"
+  maxModelLen: 4096
+  gpuMemoryUtilization: 0.9
+  maxNumSeqs: 256
+  maxNumBatchedTokens: 8192
+  enablePrefixCaching: true

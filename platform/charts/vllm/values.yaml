@@ -1,0 +1,79 @@
+# Default values for platform/charts/vllm
+# Verified against vllm/vllm-openai:v0.35.0 (Entrypoint: ["vllm", "serve"])
+
+replicaCount: 1
+
+image:
+  repository: vllm/vllm-openai
+  tag: "v0.35.0"
+  # Pinned by manifest-list digest (Rule 4 / Rule 7). Never deploy by floating tag alone.
+  digest: "sha256:626d4b152473e627bf5e90e91e4e37a654e9e3701c27926e89acec55a6cc3c56"
+  pullPolicy: IfNotPresent
+
+model:
+  id: "Qwen/Qwen2.5-1.5B-Instruct"
+  revision: ""
+  servedModelName: ""
+
+engine:
+  host: "0.0.0.0"
+  port: 8000
+  dtype: "bfloat16"
+  maxModelLen: 4096
+  gpuMemoryUtilization: 0.9
+  maxNumSeqs: 256
+  maxNumBatchedTokens: 8192
+  enablePrefixCaching: true
+  extraArgs: []
+
+# Kubernetes Secret holding Hugging Face token (optional for public models; required for gated models).
+hfTokenSecret:
+  name: "hf-token"
+  key: "HF_TOKEN"
+  optional: true
+
+service:
+  type: ClusterIP
+  port: 8000
+
+# In-memory /dev/shm volume required by PyTorch / NCCL shared memory operations.
+shm:
+  sizeLimit: 2Gi
+
+# Sized for 4-vCPU / 16 GiB RAM GPU nodes (g5.xlarge, g6.xlarge; observed allocatable ~3920m CPU, ~14162Mi RAM).
+resources:
+  requests:
+    cpu: "2"
+    memory: "8Gi"
+    nvidia.com/gpu: "1"
+  limits:
+    cpu: "3500m"
+    memory: "12Gi"
+    nvidia.com/gpu: "1"
+
+nodeSelector:
+  workload: gpu-inference
+
+tolerations:
+  - key: nvidia.com/gpu
+    operator: Equal
+    value: "true"
+    effect: NoSchedule
+
+probes:
+  startup:
+    initialDelaySeconds: 15
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 60
+  readiness:
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+  liveness:
+    periodSeconds: 30
+    timeoutSeconds: 5
+    failureThreshold: 3
+
+podAnnotations: {}
+podLabels: {}

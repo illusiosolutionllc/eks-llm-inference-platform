@@ -1,0 +1,124 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "vllm.fullname" . }}
+  labels:
+    {{- include "vllm.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  # Allow sufficient time for fresh-node ~10 GB vLLM image pull + weights download + torch.compile.
+  progressDeadlineSeconds: 1200
+  # Recreate prevents rolling-update surge from requesting a second GPU node inside the 8-vCPU quota.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "vllm.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "vllm.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      # Prevent Kubernetes from injecting legacy VLLM_PORT=tcp://... service env vars that conflict with vLLM.
+      enableServiceLinks: false
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: vllm
+          image: {{ include "vllm.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - "--model"
+            - {{ .Values.model.id | quote }}
+            {{- if .Values.model.revision }}
+            - "--revision"
+            - {{ .Values.model.revision | quote }}
+            {{- end }}
+            {{- if .Values.model.servedModelName }}
+            - "--served-model-name"
+            - {{ .Values.model.servedModelName | quote }}
+            {{- end }}
+            - "--host"
+            - {{ .Values.engine.host | quote }}
+            - "--port"
+            - {{ .Values.engine.port | quote }}
+            - "--dtype"
+            - {{ .Values.engine.dtype | quote }}
+            - "--max-model-len"
+            - {{ .Values.engine.maxModelLen | quote }}
+            - "--gpu-memory-utilization"
+            - {{ .Values.engine.gpuMemoryUtilization | quote }}
+            - "--max-num-seqs"
+            - {{ .Values.engine.maxNumSeqs | quote }}
+            - "--max-num-batched-tokens"
+            - {{ .Values.engine.maxNumBatchedTokens | quote }}
+            {{- if .Values.engine.enablePrefixCaching }}
+            - "--enable-prefix-caching"
+            {{- else }}
+            - "--no-enable-prefix-caching"
+            {{- end }}
+            {{- range .Values.engine.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+          env:
+            - name: HF_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.hfTokenSecret.name | quote }}
+                  key: {{ .Values.hfTokenSecret.key | quote }}
+                  optional: {{ .Values.hfTokenSecret.optional }}
+            - name: HUGGING_FACE_HUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.hfTokenSecret.name | quote }}
+                  key: {{ .Values.hfTokenSecret.key | quote }}
+                  optional: {{ .Values.hfTokenSecret.optional }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.engine.port }}
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: {{ .Values.probes.startup.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.startup.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.startup.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.startup.failureThreshold }}
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.readiness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.readiness.failureThreshold }}
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.liveness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: dshm
+              mountPath: /dev/shm
+      volumes:
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ .Values.shm.sizeLimit }}
