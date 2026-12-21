@@ -1,0 +1,126 @@
+{
+  "schema_version": "1.0.0",
+  "run_id": "20261221T172652Z-g5xl-warm-node-r1",
+  "scenario": "warm-node",
+  "run_index": 1,
+  "outcome": "ok",
+  "failure_reason": null,
+  "provenance": {
+    "region": "us-east-1",
+    "availability_zone": "us-east-1b",
+    "instance_type": "g5.xlarge",
+    "capacity_type": "on-demand",
+    "ami_id": "ami-06cbd68e90158f1e7",
+    "kubernetes_version": "v1.36.5-eks-91f89a9",
+    "karpenter_version": "1.15.4",
+    "gpu_name": "NVIDIA A10G",
+    "gpu_driver_version": "580.196.11",
+    "node_name": "ip-10-0-29-41.ec2.internal",
+    "instance_id": "i-02ce0f5618d7814a9",
+    "nodeclaim_name": null,
+    "repo_commit_sha": "20b178ba2c5fc1de67e4e48fc249c4d6d8b05152"
+  },
+  "prices": {
+    "currency": "USD",
+    "spot_price_start_usd_hr": 0.9085,
+    "spot_price_source": "aws ec2 describe-spot-price-history",
+    "on_demand_price_usd_hr": 1.006,
+    "on_demand_price_source": "aws pricing get-products",
+    "retrieved_at_utc": "2026-12-21T17:28:46.259740Z"
+  },
+  "artifact": {
+    "image_digest": "vllm/vllm-openai:v0.35.0@sha256:626d4b152473e627bf5e90e91e4e37a654e9e3701c27926e89acec55a6cc3c56",
+    "image_size_bytes": 9998305618,
+    "model_id": "Qwen/Qwen2.5-1.5B-Instruct",
+    "model_revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+    "model_size_bytes": 3098973447,
+    "model_checkpoint_size_gib": 2.88,
+    "chart_version": "0.1.0",
+    "vllm_version": "0.35.0",
+    "compile_cache": "cold",
+    "weights_cache": "cold",
+    "probes": {
+      "startup": {
+        "path": "/health",
+        "port": "http",
+        "initialDelaySeconds": 15,
+        "periodSeconds": 10,
+        "timeoutSeconds": 5,
+        "failureThreshold": 60,
+        "successThreshold": 1
+      },
+      "readiness": {
+        "path": "/health",
+        "port": "http",
+        "initialDelaySeconds": 0,
+        "periodSeconds": 10,
+        "timeoutSeconds": 5,
+        "failureThreshold": 3,
+        "successThreshold": 1
+      },
+      "liveness": {
+        "path": "/health",
+        "port": "http",
+        "initialDelaySeconds": 0,
+        "periodSeconds": 30,
+        "timeoutSeconds": 5,
+        "failureThreshold": 3,
+        "successThreshold": 1
+      }
+    }
+  },
+  "timestamps_utc": {
+    "pod_created": "2026-12-21T17:26:53Z",
+    "nodeclaim_created": null,
+    "nodeclaim_launched": null,
+    "nodeclaim_registered": null,
+    "nodeclaim_initialized": null,
+    "node_ready": null,
+    "pod_scheduled": "2026-12-21T17:26:53Z",
+    "image_pulling": null,
+    "image_pulled": "2026-12-21T17:26:54Z",
+    "container_created": "2026-12-21T17:26:54Z",
+    "container_started": "2026-12-21T17:26:55Z",
+    "weights_download_start": "2026-12-21T17:27:29.941456Z",
+    "weights_download_end": "2026-12-21T17:27:42.067695454Z",
+    "weights_loaded": "2026-12-21T17:27:45.872516779Z",
+    "torch_compile_start": "2026-12-21T17:27:46.518706075Z",
+    "torch_compile_end": "2026-12-21T17:28:04.729808907Z",
+    "engine_init_done": "2026-12-21T17:28:19.871611762Z",
+    "application_startup_complete": "2026-12-21T17:28:21.333904703Z",
+    "pod_ready": "2026-12-21T17:28:24Z",
+    "first_request_sent": "2026-12-21T17:28:28.694492Z",
+    "first_request_first_token": "2026-12-21T17:28:28.750585Z"
+  },
+  "durations_s": {
+    "gap_pod_created_to_nodeclaim_s": null,
+    "node_ready_s": null,
+    "gap_node_ready_to_pod_scheduled_s": null,
+    "gap_pod_created_to_pod_scheduled_s": 0.0,
+    "image_pull_s": 0.0,
+    "kubelet_image_pull_s": 0.0,
+    "gap_image_pulled_to_container_created_s": 0.0,
+    "gap_container_created_to_started_s": 1.0,
+    "weights_download_s": 12.126,
+    "weights_load_s": 3.76,
+    "weights_download_to_loaded_s": 15.931,
+    "torch_compile_s": 18.21,
+    "engine_init_s": 33.62,
+    "engine_ready_s": 89.0,
+    "startup_complete_to_pod_ready_s": 2.666,
+    "total_pod_created_to_ready_s": 91.0
+  },
+  "first_request": {
+    "ttft_ms": 56.05,
+    "e2el_ms": 221.784,
+    "http_status": 200,
+    "completion_tokens": 21,
+    "model": "Qwen/Qwen2.5-1.5B-Instruct"
+  },
+  "spot_events": {
+    "interruptions": 0,
+    "insufficient_capacity_failures": 0,
+    "minutes_of_work_redone": 0.0,
+    "events": []
+  }
+}

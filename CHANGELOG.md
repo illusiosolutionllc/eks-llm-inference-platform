@@ -2,6 +2,12 @@
 
 All notable changes are recorded as three dated lines per task: what changed, what was measured, and what is next.
 
+## 2026-12-21 — Milestone 2.1: Cold-start baseline (3 fresh-node + 3 warm-node on `g5.xlarge`)
+
+- **Changed:** Added `bench/harness/cold_start.py`, `cold_start_parser.py`, `cold-start.schema.json`, `test_cold_start.py`, and `make cold-start` (leaving `platform/charts/vllm/` unchanged for baseline), recorded 6 validated raw JSON files under `bench/results/cold-start/2026-12-21/`, and generated `bench/cold-start.md`.
+- **Measured:** On `g5.xlarge` (`NVIDIA A10G`, `on-demand` fallback after `g5.xlarge` Spot Placement Score `1/10`), `fresh-node` total median was `503.0s` (`500.0–512.0s` — node ready `43.0s`, `9.31 GiB` image pull `308.2s`, `2.89 GiB` weights DL→load `21.5s`, engine ready `128.0s`, probe share `2.1s`, 1st-req TTFT `65.5 ms`); `warm-node` (image cached, weights & compile cache cold) total median was `91.0s` (`91.0–91.0s` — weights DL→load `12.8s`, engine ready `89.0s`, probe share `7.1s`, 1st-req TTFT `55.0 ms`).
+- **Next:** Run `make down && make leftovers` after Bijay's approval to return AWS spend to `$0/hr`, then move to Milestone 2.2–2.3 (chart verification across models/instances, public repo launch, and `make bench` harness).
+
 ## 2026-12-18 — Milestone 1.6: Own vLLM Helm chart and in-cluster chat verification
 
 - **Changed:** Built digest-pinned `platform/charts/vllm/` (`vllm/vllm-openai:v0.35.0@sha256:626d4b15...`, `values.yaml`, `values-g5xl.yaml`, `values-g6xl.yaml`, flags `README.md`, `enableServiceLinks: false`, `progressDeadlineSeconds: 1200`, `strategy: Recreate`, `/dev/shm` memory volume, optional `HF_TOKEN` Secret), added `helm lint` + `kubeconform` + digest checks to `scripts/validate-manifests.sh`, and recorded the run in `docs/runs/2026-12-18-m16-vllm.md`.
