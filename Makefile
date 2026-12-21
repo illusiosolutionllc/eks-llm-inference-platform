@@ -5,7 +5,7 @@ TF_DIR := platform/terraform
 AWS_REGION ?= us-east-1
 CLUSTER_NAME ?= eks-llm-inference
 
-.PHONY: help plan up down leftovers kubeconfig lint gpu-smoke
+.PHONY: help plan up down leftovers kubeconfig lint gpu-smoke cold-start
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -40,7 +40,7 @@ lint: ## Run Terraform fmt/validate/tflint, kubeconform + policy checks, and git
 	./scripts/validate-manifests.sh
 	@echo "==> Benchmark schema tests & Python lint"
 	uv run --no-project --with jsonschema --with rfc3339-validator --with pytest --with pyyaml --with ruff \
-		bash -c 'ruff check bench/harness && pytest -q bench/harness/test_result_schema.py && python -c "import yaml; yaml.safe_load(open(\"bench/claims.yaml\"))"'
+		bash -c 'ruff check bench/harness && pytest -q bench/harness/test_result_schema.py bench/harness/test_cold_start.py && python -c "import yaml; yaml.safe_load(open(\"bench/claims.yaml\"))"'
 	@echo "==> Shell script lint (shellcheck)"
 	shellcheck scripts/*.sh
 	@echo "==> Secret scan (gitleaks)"
@@ -59,3 +59,22 @@ gpu-smoke: ## Gate G0: run one-shot nvidia-smi pod on a spot GPU node (prompts b
 	echo "pod_succeeded=$$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
 	kubectl logs pod/gpu-smoke-test -n default; \
 	kubectl delete pod gpu-smoke-test -n default --ignore-not-found
+
+cold-start: ## Run Milestone 2.1 cold-start baseline (3 fresh-node + 3 warm-node runs on g5.xlarge)
+	@echo "=== Resources used by make cold-start ==="
+	@echo "- Deployment/vllm + Service/vllm in namespace 'inference' (pinned g5.xlarge, values-g5xl.yaml)"
+	@echo "- 3 fresh-node runs (each on a brand-new g5.xlarge; waits for full node termination between runs)"
+	@echo "- 3 warm-node runs (keeps fresh #3 node via karpenter.sh/do-not-disrupt=true; image cached, weights & compile cache cold)"
+	@echo "- Streaming /v1/chat/completions client pod on system nodes right after /health Ready"
+	@echo "- Raw JSON output -> bench/results/cold-start/$(or $(COLD_START_DATE),$(shell date -u +%Y-%m-%d))/"
+	@echo "- Summary table  -> bench/cold-start.md"
+	@echo "========================================="
+	@set -a; [ -f .env ] && source .env; set +a; \
+	uv run --no-project --with jsonschema --with rfc3339-validator \
+		python bench/harness/cold_start.py \
+		--date "$(or $(COLD_START_DATE),$(shell date -u +%Y-%m-%d))" \
+		--region "$${AWS_REGION:-$(AWS_REGION)}" \
+		--instance-type "$${INSTANCE_TYPE:-g5.xlarge}" \
+		--fresh-runs "$${FRESH_RUNS:-3}" \
+		--warm-runs "$${WARM_RUNS:-3}" \
+		--spot-timeout-minutes "$${SPOT_TIMEOUT_MINUTES:-20}"

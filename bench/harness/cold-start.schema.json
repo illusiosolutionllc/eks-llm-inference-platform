@@ -1,0 +1,331 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://illusio.com/schemas/eks-llm-inference-platform/cold-start-v1.0.0.json",
+  "title": "EKS LLM Inference Platform Cold-Start Measurement",
+  "description": "Schema for immutable raw JSON files emitted by make cold-start under bench/results/cold-start/<date>/.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "run_id",
+    "scenario",
+    "run_index",
+    "outcome",
+    "provenance",
+    "prices",
+    "artifact",
+    "timestamps_utc",
+    "durations_s",
+    "first_request",
+    "spot_events"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[0-9]{8}T[0-9]{6}Z-[a-z0-9._-]+$"
+    },
+    "scenario": {
+      "type": "string",
+      "enum": ["fresh-node", "warm-node", "warm-node-s3-mountpoint"],
+      "description": "Named cold-start scenario. Published cold-start claims must always name their scenario."
+    },
+    "run_index": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "outcome": {
+      "type": "string",
+      "enum": ["ok", "failed", "interrupted"]
+    },
+    "failure_reason": {
+      "type": ["string", "null"]
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "region",
+        "availability_zone",
+        "instance_type",
+        "capacity_type",
+        "ami_id",
+        "kubernetes_version",
+        "karpenter_version",
+        "gpu_name",
+        "gpu_driver_version",
+        "node_name",
+        "instance_id",
+        "nodeclaim_name",
+        "repo_commit_sha"
+      ],
+      "properties": {
+        "region": { "type": "string", "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$" },
+        "availability_zone": { "type": ["string", "null"], "pattern": "^[a-z]{2}-[a-z]+-[0-9]+[a-z]$" },
+        "instance_type": { "type": "string", "enum": ["g5.xlarge", "g6.xlarge"] },
+        "capacity_type": { "type": ["string", "null"], "enum": ["spot", "on-demand", null] },
+        "ami_id": { "type": ["string", "null"], "pattern": "^ami-[0-9a-f]{8,17}$" },
+        "kubernetes_version": { "type": "string", "minLength": 1 },
+        "karpenter_version": { "type": "string", "minLength": 1 },
+        "gpu_name": { "type": ["string", "null"] },
+        "gpu_driver_version": { "type": ["string", "null"] },
+        "node_name": { "type": ["string", "null"] },
+        "instance_id": { "type": ["string", "null"] },
+        "nodeclaim_name": { "type": ["string", "null"] },
+        "repo_commit_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" }
+      }
+    },
+    "prices": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "currency",
+        "spot_price_start_usd_hr",
+        "spot_price_source",
+        "on_demand_price_usd_hr",
+        "on_demand_price_source",
+        "retrieved_at_utc"
+      ],
+      "properties": {
+        "currency": { "type": "string", "const": "USD" },
+        "spot_price_start_usd_hr": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+        "spot_price_source": { "type": "string", "minLength": 1 },
+        "on_demand_price_usd_hr": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+        "on_demand_price_source": { "type": "string", "minLength": 1 },
+        "retrieved_at_utc": { "type": "string", "format": "date-time" }
+      }
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "image_digest",
+        "image_size_bytes",
+        "model_id",
+        "model_revision",
+        "model_size_bytes",
+        "model_checkpoint_size_gib",
+        "chart_version",
+        "vllm_version",
+        "compile_cache",
+        "weights_cache",
+        "probes"
+      ],
+      "properties": {
+        "image_digest": { "type": "string", "pattern": "^[^\\s]+@sha256:[0-9a-f]{64}$" },
+        "image_size_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "model_id": { "type": "string", "minLength": 1 },
+        "model_revision": { "type": ["string", "null"] },
+        "model_size_bytes": { "type": ["integer", "null"], "minimum": 0 },
+        "model_checkpoint_size_gib": { "type": ["number", "null"], "minimum": 0 },
+        "chart_version": { "type": "string", "minLength": 1 },
+        "vllm_version": { "type": "string", "minLength": 1 },
+        "compile_cache": { "type": "string", "enum": ["cold", "warm"] },
+        "weights_cache": { "type": "string", "enum": ["cold", "s3-mountpoint", "cached"] },
+        "probes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["startup", "readiness", "liveness"],
+          "properties": {
+            "startup": { "$ref": "#/$defs/probe_config" },
+            "readiness": { "$ref": "#/$defs/probe_config" },
+            "liveness": { "$ref": "#/$defs/probe_config" }
+          }
+        }
+      }
+    },
+    "timestamps_utc": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pod_created",
+        "nodeclaim_created",
+        "nodeclaim_launched",
+        "nodeclaim_registered",
+        "nodeclaim_initialized",
+        "node_ready",
+        "pod_scheduled",
+        "image_pulling",
+        "image_pulled",
+        "container_created",
+        "container_started",
+        "weights_download_start",
+        "weights_download_end",
+        "weights_loaded",
+        "torch_compile_start",
+        "torch_compile_end",
+        "engine_init_done",
+        "application_startup_complete",
+        "pod_ready",
+        "first_request_sent",
+        "first_request_first_token"
+      ],
+      "properties": {
+        "pod_created": { "$ref": "#/$defs/nullable_ts" },
+        "nodeclaim_created": { "$ref": "#/$defs/nullable_ts" },
+        "nodeclaim_launched": { "$ref": "#/$defs/nullable_ts" },
+        "nodeclaim_registered": { "$ref": "#/$defs/nullable_ts" },
+        "nodeclaim_initialized": { "$ref": "#/$defs/nullable_ts" },
+        "node_ready": { "$ref": "#/$defs/nullable_ts" },
+        "pod_scheduled": { "$ref": "#/$defs/nullable_ts" },
+        "image_pulling": { "$ref": "#/$defs/nullable_ts" },
+        "image_pulled": { "$ref": "#/$defs/nullable_ts" },
+        "container_created": { "$ref": "#/$defs/nullable_ts" },
+        "container_started": { "$ref": "#/$defs/nullable_ts" },
+        "weights_download_start": { "$ref": "#/$defs/nullable_ts" },
+        "weights_download_end": { "$ref": "#/$defs/nullable_ts" },
+        "weights_loaded": { "$ref": "#/$defs/nullable_ts" },
+        "torch_compile_start": { "$ref": "#/$defs/nullable_ts" },
+        "torch_compile_end": { "$ref": "#/$defs/nullable_ts" },
+        "engine_init_done": { "$ref": "#/$defs/nullable_ts" },
+        "application_startup_complete": { "$ref": "#/$defs/nullable_ts" },
+        "pod_ready": { "$ref": "#/$defs/nullable_ts" },
+        "first_request_sent": { "$ref": "#/$defs/nullable_ts" },
+        "first_request_first_token": { "$ref": "#/$defs/nullable_ts" }
+      }
+    },
+    "durations_s": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "gap_pod_created_to_nodeclaim_s",
+        "node_ready_s",
+        "gap_node_ready_to_pod_scheduled_s",
+        "gap_pod_created_to_pod_scheduled_s",
+        "image_pull_s",
+        "kubelet_image_pull_s",
+        "gap_image_pulled_to_container_created_s",
+        "gap_container_created_to_started_s",
+        "weights_download_s",
+        "weights_load_s",
+        "weights_download_to_loaded_s",
+        "torch_compile_s",
+        "engine_init_s",
+        "engine_ready_s",
+        "startup_complete_to_pod_ready_s",
+        "total_pod_created_to_ready_s"
+      ],
+      "properties": {
+        "gap_pod_created_to_nodeclaim_s": { "$ref": "#/$defs/nullable_nonneg" },
+        "node_ready_s": { "$ref": "#/$defs/nullable_nonneg" },
+        "gap_node_ready_to_pod_scheduled_s": { "$ref": "#/$defs/nullable_nonneg" },
+        "gap_pod_created_to_pod_scheduled_s": { "$ref": "#/$defs/nullable_nonneg" },
+        "image_pull_s": { "$ref": "#/$defs/nullable_nonneg" },
+        "kubelet_image_pull_s": { "$ref": "#/$defs/nullable_nonneg" },
+        "gap_image_pulled_to_container_created_s": { "$ref": "#/$defs/nullable_nonneg" },
+        "gap_container_created_to_started_s": { "$ref": "#/$defs/nullable_nonneg" },
+        "weights_download_s": { "$ref": "#/$defs/nullable_nonneg" },
+        "weights_load_s": { "$ref": "#/$defs/nullable_nonneg" },
+        "weights_download_to_loaded_s": { "$ref": "#/$defs/nullable_nonneg" },
+        "torch_compile_s": { "$ref": "#/$defs/nullable_nonneg" },
+        "engine_init_s": { "$ref": "#/$defs/nullable_nonneg" },
+        "engine_ready_s": { "$ref": "#/$defs/nullable_nonneg" },
+        "startup_complete_to_pod_ready_s": { "$ref": "#/$defs/nullable_nonneg" },
+        "total_pod_created_to_ready_s": { "$ref": "#/$defs/nullable_nonneg" }
+      }
+    },
+    "first_request": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["ttft_ms", "e2el_ms", "http_status", "completion_tokens", "model"],
+      "properties": {
+        "ttft_ms": { "type": ["number", "null"], "minimum": 0 },
+        "e2el_ms": { "type": ["number", "null"], "minimum": 0 },
+        "http_status": { "type": ["integer", "null"] },
+        "completion_tokens": { "type": ["integer", "null"], "minimum": 0 },
+        "model": { "type": ["string", "null"] }
+      }
+    },
+    "spot_events": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "interruptions",
+        "insufficient_capacity_failures",
+        "minutes_of_work_redone"
+      ],
+      "properties": {
+        "interruptions": { "type": "integer", "minimum": 0 },
+        "insufficient_capacity_failures": { "type": "integer", "minimum": 0 },
+        "minutes_of_work_redone": { "type": "number", "minimum": 0 },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["timestamp_utc", "event_type", "detail"],
+            "properties": {
+              "timestamp_utc": { "type": "string", "format": "date-time" },
+              "event_type": {
+                "type": "string",
+                "enum": ["spot_interruption", "insufficient_capacity", "node_eviction"]
+              },
+              "detail": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "outcome": { "const": "ok" } } },
+      "then": {
+        "properties": {
+          "failure_reason": { "type": "null" },
+          "first_request": { "type": "object" },
+          "durations_s": {
+            "properties": {
+              "engine_ready_s": { "type": "number" },
+              "total_pod_created_to_ready_s": { "type": "number" }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "outcome": { "enum": ["failed", "interrupted"] } } },
+      "then": {
+        "required": ["failure_reason"],
+        "properties": {
+          "failure_reason": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "nullable_ts": {
+      "type": ["string", "null"],
+      "format": "date-time"
+    },
+    "nullable_nonneg": {
+      "type": ["number", "null"],
+      "minimum": 0
+    },
+    "probe_config": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "port",
+        "initialDelaySeconds",
+        "periodSeconds",
+        "timeoutSeconds",
+        "failureThreshold",
+        "successThreshold"
+      ],
+      "properties": {
+        "path": { "type": "string" },
+        "port": { "type": ["string", "integer"] },
+        "initialDelaySeconds": { "type": "integer", "minimum": 0 },
+        "periodSeconds": { "type": "integer", "minimum": 1 },
+        "timeoutSeconds": { "type": "integer", "minimum": 1 },
+        "failureThreshold": { "type": "integer", "minimum": 1 },
+        "successThreshold": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}
