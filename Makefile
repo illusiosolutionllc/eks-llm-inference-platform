@@ -5,7 +5,7 @@ TF_DIR := platform/terraform
 AWS_REGION ?= us-east-1
 CLUSTER_NAME ?= eks-llm-inference
 
-.PHONY: help plan up down leftovers kubeconfig lint gpu-smoke cold-start
+.PHONY: help plan up down leftovers kubeconfig lint gpu-smoke cold-start verify-chart
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -78,3 +78,12 @@ cold-start: ## Run Milestone 2.1 cold-start baseline (3 fresh-node + 3 warm-node
 		--fresh-runs "$${FRESH_RUNS:-3}" \
 		--warm-runs "$${WARM_RUNS:-3}" \
 		--spot-timeout-minutes "$${SPOT_TIMEOUT_MINUTES:-20}"
+
+verify-chart: ## Milestone 2.2: verify vLLM Helm chart installs with 2 models on g5.xlarge and g6.xlarge
+	@echo "=== Resources used by make verify-chart ==="
+	@echo "- Installs platform/charts/vllm with Qwen/Qwen2.5-1.5B-Instruct and Qwen/Qwen2.5-3B-Instruct"
+	@echo "- Runs on 1x g5.xlarge (values-g5xl.yaml, reused for both models) then 1x g6.xlarge (values-g6xl.yaml, reused)"
+	@echo "- Uninstalls vllm and removes do-not-disrupt annotations automatically on exit"
+	@echo "- Writes run log -> docs/runs/$(shell date -u +%Y-%m-%d)-m22-chart-matrix.md"
+	@echo "==========================================="
+	@./scripts/verify-vllm-matrix.sh

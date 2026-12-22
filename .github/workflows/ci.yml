@@ -1,0 +1,71 @@
+name: Platform CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-test:
+    name: Terraform, Helm, kubeconform, Python, Shell, Secrets
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository (full history for gitleaks)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.16.6"
+          terraform_wrapper: false
+
+      - name: Setup Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: "v4.3.3"
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.16"
+
+      - name: Install pinned tflint, kubeconform, and gitleaks
+        shell: bash
+        run: |
+          set -euo pipefail
+          TMP_BIN="$(mktemp -d)"
+          trap 'rm -rf "$TMP_BIN"' EXIT
+          cd "$TMP_BIN"
+
+          # tflint v0.66.0 (SHA256 verified)
+          curl -sSL -O "https://github.com/terraform-linters/tflint/releases/download/v0.66.0/tflint_linux_amd64.zip"
+          curl -sSL -O "https://github.com/terraform-linters/tflint/releases/download/v0.66.0/checksums.txt"
+          grep "tflint_linux_amd64.zip" checksums.txt | sha256sum -c -
+          unzip -q tflint_linux_amd64.zip
+          sudo install -m 0755 tflint /usr/local/bin/tflint
+
+          # kubeconform v0.8.0
+          curl -sSL -O "https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz"
+          tar -xzf kubeconform-linux-amd64.tar.gz kubeconform
+          sudo install -m 0755 kubeconform /usr/local/bin/kubeconform
+
+          # gitleaks v8.30.1 (SHA256 verified)
+          curl -sSL -O "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz"
+          curl -sSL -O "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_checksums.txt"
+          grep "gitleaks_8.30.1_linux_x64.tar.gz" gitleaks_8.30.1_checksums.txt | sha256sum -c -
+          tar -xzf gitleaks_8.30.1_linux_x64.tar.gz gitleaks
+          sudo install -m 0755 gitleaks /usr/local/bin/gitleaks
+
+          tflint --version
+          kubeconform -v
+          gitleaks version
+
+      - name: Run full platform lint and test suite
+        run: make lint

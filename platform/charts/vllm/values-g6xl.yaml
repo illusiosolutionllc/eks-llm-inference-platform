@@ -11,3 +11,14 @@ engine:
   maxNumSeqs: 256
   maxNumBatchedTokens: 8192
   enablePrefixCaching: true
+
+# Observed g6.xlarge allocatable on EKS AL2023: ~3920m CPU, ~14162Mi RAM, 1 GPU.
+resources:
+  requests:
+    cpu: "2"
+    memory: "8Gi"
+    nvidia.com/gpu: "1"
+  limits:
+    cpu: "3500m"
+    memory: "12Gi"
+    nvidia.com/gpu: "1"
