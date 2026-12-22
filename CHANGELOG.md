@@ -2,6 +2,12 @@
 
 All notable changes are recorded as three dated lines per task: what changed, what was measured, and what is next.
 
+## 2026-12-22 — Milestone 2.2: Parameterised vLLM chart matrix & CI workflow
+
+- **Changed:** Added pinned GitHub Actions CI workflow (`.github/workflows/ci.yml`), explicit per-instance `resources` blocks in `values-g5xl.yaml` / `values-g6xl.yaml`, expanded `platform/charts/vllm/README.md`, 4-combo offline validation in `scripts/validate-manifests.sh`, and `make verify-chart` (`scripts/verify-vllm-matrix.sh`), recording live matrix results in `docs/runs/2026-12-22-m22-chart-matrix.md`.
+- **Measured:** All 4 `(instance_type, model)` pairs installed cleanly and passed `/health`, `/v1/models`, and `/v1/chat/completions` HTTP 200: `g5.xlarge` (A10G) 1.5B (`591,872` KV tokens, `31.9 ms`) and 3B (`372,736` KV tokens, `59.1 ms`); `g6.xlarge` (L4) 1.5B (`583,680` KV tokens, `44.5 ms`) and 3B (`366,592` KV tokens, `93.4 ms`). Offline `make lint` passed 31/31 `kubeconform` checks and 17 pytest tests.
+- **Next:** Run `make down && make leftovers` after Bijay's approval, then move to Milestone 2.3 (public repo prep with `LICENSE`/`README.md`, `make bench` harness, and `vllm bench serve` test deployment).
+
 ## 2026-12-21 — Milestone 2.1: Cold-start baseline (3 fresh-node + 3 warm-node on `g5.xlarge`)
 
 - **Changed:** Added `bench/harness/cold_start.py`, `cold_start_parser.py`, `cold-start.schema.json`, `test_cold_start.py`, and `make cold-start` (leaving `platform/charts/vllm/` unchanged for baseline), recorded 6 validated raw JSON files under `bench/results/cold-start/2026-12-21/`, and generated `bench/cold-start.md`.
