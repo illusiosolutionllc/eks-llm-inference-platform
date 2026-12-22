@@ -2,6 +2,12 @@
 
 All notable changes are recorded as three dated lines per task: what changed, what was measured, and what is next.
 
+## 2026-12-22 — Harness (`make bench`) & live pre-Benchmark-#0 experiments (not benchmarks)
+
+- **Changed:** Built `make bench` (`bench/harness/run_bench.py`) supporting `128/128`, `2048/256`, and `shared-prefix` workloads, closed-loop & open-loop modes, live AWS Spot/On-Demand prices, and `result.schema.json` validation; added `experiment_label` to result & cold-start schemas and runtime `--image-repo`/`--out-dir`/`--no-report` flags to `cold_start.py` (leaving `bench/cold-start.md` untouched).
+- **Measured (experiments, not benchmarks):** Harness smoke test validated 4 schema-checked JSONs (`128/128` & `2048/256` at `c=1,4` on `g5.xlarge` under `bench/results/harness-test/`) and uncovered that `30 GiB` `t3.medium` system-node EBS cannot unpack the `~29.6 GB` `vllm/vllm-openai:v0.35.0` image (`DiskPressure` — bump to `80 GiB` before Dec 26); Spot probe scored `g5.xlarge` `2/10`, `g6.xlarge` `6/10`, `g5.2xlarge` `9/10`, `g6.2xlarge` `9/10` (`8/10` in `us-east-1b`), `g6e.xlarge` `1/10`, and filled `g5.2xlarge` Spot in `us-east-1c` in `8.8 s` at `$0.8356/hr`; idle node timing on `g5.xlarge` (`WhenEmpty` / `60s`) measured `77.0 s` (`1.284 min`) billable idle to `shutting-down` and `397.0 s` (`6.617 min`) to `terminated`; 3 fresh-node `us-east-1` ECR-mirror trials (`bench/results/cold-start-experiments/ecr-mirror/`) measured `308.1 s` (`308.0–308.6 s`) median image pull vs. `308.2 s` Docker Hub baseline, proving pull time is local CPU/gp3 EBS unpack-bound rather than registry-network-bound.
+- **Next:** Tear down cluster and temporary ECR repo (`make down && make leftovers`) to `$0/hr`, bump system-node EBS size in `eks.tf` (and decide whether to include `g5.2xlarge`/`g6.2xlarge` for Spot), then prepare Milestone 2.3 / Dec 26 Benchmark #0.
+
 ## 2026-12-22 — Milestone 2.2: Parameterised vLLM chart matrix & CI workflow
 
 - **Changed:** Added pinned GitHub Actions CI workflow (`.github/workflows/ci.yml`), explicit per-instance `resources` blocks in `values-g5xl.yaml` / `values-g6xl.yaml`, expanded `platform/charts/vllm/README.md`, 4-combo offline validation in `scripts/validate-manifests.sh`, and `make verify-chart` (`scripts/verify-vllm-matrix.sh`), recording live matrix results in `docs/runs/2026-12-22-m22-chart-matrix.md`.

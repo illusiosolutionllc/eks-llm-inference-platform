@@ -318,9 +318,9 @@ def lookup_image_size_on_node(node_obj: dict[str, Any], image_digest: str) -> in
 
 def measure_first_request_ttft(namespace: str, run_id: str) -> dict[str, Any]:
     """Run a streaming /v1/chat/completions client pod on system nodes right after Pod Ready."""
-    pod_name = f"ttft-probe-{run_id[-12:].lower().replace('_', '-')}"
+    pod_name = f"ttft-probe-{int(time.time())}-{os.getpid()}-{run_id[-6:].lower().replace('_', '-')}"
     pod_name = "".join(c if c.isalnum() or c == "-" else "-" for c in pod_name).strip("-")
-    run_cmd(["kubectl", "delete", "pod", pod_name, "-n", namespace, "--ignore-not-found"], check=False)
+    run_cmd(["kubectl", "delete", "pod", pod_name, "-n", namespace, "--ignore-not-found", "--wait=true"], check=False)
     out = run_cmd(
         [
             "kubectl",
@@ -373,6 +373,9 @@ def execute_single_run(
     kube_version: str,
     on_demand_price: float | None,
     first_deploy: bool,
+    image_repo_override: str | None = None,
+    recorded_image_digest: str | None = None,
+    experiment_label: str | None = None,
 ) -> tuple[dict[str, Any], str | None, str | None]:
     """Run one fresh-node or warm-node cold-start trial and write validated raw JSON.
 
@@ -387,23 +390,23 @@ def execute_single_run(
         "values-g5xl.yaml" if instance_type == "g5.xlarge" else "values-g6xl.yaml"
     )
     if first_deploy:
-        run_cmd(
-            [
-                "helm",
-                "upgrade",
-                "--install",
-                "vllm",
-                str(CHART_DIR),
-                "--namespace",
-                namespace,
-                "--create-namespace",
-                "-f",
-                str(values_file),
-                "--set",
-                "replicaCount=1",
-            ],
-            timeout=120,
-        )
+        helm_cmd = [
+            "helm",
+            "upgrade",
+            "--install",
+            "vllm",
+            str(CHART_DIR),
+            "--namespace",
+            namespace,
+            "--create-namespace",
+            "-f",
+            str(values_file),
+            "--set",
+            "replicaCount=1",
+        ]
+        if image_repo_override:
+            helm_cmd.extend(["--set", f"image.repository={image_repo_override}"])
+        run_cmd(helm_cmd, timeout=120)
     else:
         run_cmd(
             ["kubectl", "scale", "deployment/vllm", "-n", namespace, "--replicas=1"],
@@ -426,7 +429,8 @@ def execute_single_run(
     pod_uid = pod_obj["metadata"]["uid"]
     pod_created = pod_obj["metadata"]["creationTimestamp"]
     container_spec = (pod_obj["spec"]["containers"] or [{}])[0]
-    image_digest = str(container_spec.get("image", ""))
+    raw_image_digest = str(container_spec.get("image", ""))
+    image_digest = recorded_image_digest or raw_image_digest
     probes = extract_probe_settings(container_spec)
 
     # Monitor scheduling / node launch with 20-minute spot stop rule (Item 6)
@@ -473,6 +477,7 @@ def execute_single_run(
             "run_index": run_index,
             "outcome": "failed",
             "failure_reason": failure_msg,
+            "experiment_label": experiment_label,
             "provenance": {
                 "region": region,
                 "availability_zone": None,
@@ -639,6 +644,7 @@ def execute_single_run(
             "run_index": run_index,
             "outcome": outcome,
             "failure_reason": f"Pod {pod_name} did not become Ready: {reason_detail}",
+            "experiment_label": experiment_label,
             "provenance": {
                 "region": region,
                 "availability_zone": az,
@@ -775,7 +781,7 @@ def execute_single_run(
             created_ts = ts
 
     if image_size_bytes is None:
-        image_size_bytes = lookup_image_size_on_node(node_obj, image_digest)
+        image_size_bytes = lookup_image_size_on_node(node_obj, raw_image_digest)
 
     c_statuses = (pod_obj.get("status") or {}).get("containerStatuses") or [{}]
     container_started = ((c_statuses[0].get("state") or {}).get("running") or {}).get("startedAt")
@@ -819,6 +825,7 @@ def execute_single_run(
         "run_index": run_index,
         "outcome": "ok",
         "failure_reason": None,
+        "experiment_label": experiment_label,
         "provenance": {
             "region": region,
             "availability_zone": az,
@@ -896,11 +903,19 @@ def main() -> int:
     parser.add_argument("--namespace", default="inference")
     parser.add_argument("--instance-type", default="g5.xlarge", choices=["g5.xlarge", "g6.xlarge"])
     parser.add_argument("--fresh-runs", type=int, default=3)
+    parser.add_argument("--fresh-start-index", type=int, default=1)
     parser.add_argument("--warm-runs", type=int, default=3)
     parser.add_argument("--spot-timeout-minutes", type=int, default=20)
+    parser.add_argument("--out-dir", default=None, help="Optional explicit output directory for raw JSON files.")
+    parser.add_argument("--no-report", action="store_true", help="Do not overwrite bench/cold-start.md.")
+    parser.add_argument("--image-repo", default=None, help="Optional override for vLLM image.repository (exact same digest).")
+    parser.add_argument("--recorded-image-digest", default=None, help="Redacted image_digest string written into raw JSON (never store AWS account IDs).")
+    parser.add_argument("--experiment-label", default=None, help="Non-null experiment label for non-baseline runs.")
     args = parser.parse_args()
 
-    out_dir = ROOT_DIR / "bench" / "results" / "cold-start" / args.date
+    out_dir = Path(args.out_dir) if args.out_dir else (ROOT_DIR / "bench" / "results" / "cold-start" / args.date)
+    if not out_dir.is_absolute():
+        out_dir = ROOT_DIR / out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
     report_path = ROOT_DIR / "bench" / "cold-start.md"
 
@@ -924,8 +939,9 @@ def main() -> int:
     spot_blocked = False
 
     try:
-        # Phase 1: Fresh-node runs (1..N)
-        for i in range(1, args.fresh_runs + 1):
+        # Phase 1: Fresh-node runs (start_index..start_index+N-1)
+        for offset in range(args.fresh_runs):
+            i = args.fresh_start_index + offset
             rec, node_name, inst_id = execute_single_run(
                 scenario="fresh-node",
                 run_index=i,
@@ -937,14 +953,17 @@ def main() -> int:
                 repo_sha=repo_sha,
                 kube_version=kube_version,
                 on_demand_price=on_demand_price,
-                first_deploy=(i == 1),
+                first_deploy=(offset == 0),
+                image_repo_override=args.image_repo,
+                recorded_image_digest=args.recorded_image_digest,
+                experiment_label=args.experiment_label,
             )
             all_runs.append(rec)
             if rec["outcome"] != "ok":
                 spot_blocked = True
                 break
 
-            if i < args.fresh_runs:
+            if offset + 1 < args.fresh_runs:
                 print(f"--> Scaling vLLM to 0 and waiting for {inst_id} full termination...", flush=True)
                 run_cmd(["kubectl", "scale", "deployment/vllm", "-n", args.namespace, "--replicas=0"])
                 wait_for_zero_vllm_pods(args.namespace)
@@ -987,6 +1006,9 @@ def main() -> int:
                     kube_version=kube_version,
                     on_demand_price=on_demand_price,
                     first_deploy=False,
+                    image_repo_override=args.image_repo,
+                    recorded_image_digest=args.recorded_image_digest,
+                    experiment_label=args.experiment_label,
                 )
                 all_runs.append(rec)
                 if rec["outcome"] != "ok":
@@ -1006,7 +1028,7 @@ def main() -> int:
             json.loads(p.read_text(encoding="utf-8"))
             for p in sorted(out_dir.glob("*.json"))
         ]
-        if disk_runs:
+        if disk_runs and not args.no_report:
             md = render_cold_start_markdown(
                 disk_runs,
                 results_rel_dir=str(out_dir.relative_to(ROOT_DIR)),

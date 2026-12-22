@@ -45,6 +45,10 @@
       "type": ["string", "null"],
       "description": "Optional later run_id if this trial was superseded by a rerun."
     },
+    "experiment_label": {
+      "type": ["string", "null"],
+      "description": "Non-null label when this run is a non-benchmark experiment (e.g. 'experiment-harness-smoke-test'); null for official METHOD.md benchmarks."
+    },
     "provenance": {
       "type": "object",
       "additionalProperties": false,
@@ -345,8 +349,8 @@
         },
         "trial_count": {
           "type": "integer",
-          "minimum": 3,
-          "description": "Planned number of trials for this setting (minimum 3 per METHOD.md)."
+          "minimum": 1,
+          "description": "Planned number of trials for this setting (minimum 3 for official METHOD.md benchmarks; >=1 for labeled experiments)."
         },
         "goodput_targets_ms": {
           "type": "object",
@@ -572,6 +576,23 @@
     }
   },
   "allOf": [
+    {
+      "if": {
+        "anyOf": [
+          { "not": { "required": ["experiment_label"] } },
+          { "properties": { "experiment_label": { "type": "null" } } }
+        ]
+      },
+      "then": {
+        "properties": {
+          "workload": {
+            "properties": {
+              "trial_count": { "minimum": 3 }
+            }
+          }
+        }
+      }
+    },
     {
       "if": { "properties": { "outcome": { "const": "ok" } } },
       "then": {

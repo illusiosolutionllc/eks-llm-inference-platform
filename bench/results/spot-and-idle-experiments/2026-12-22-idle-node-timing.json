@@ -1,0 +1,273 @@
+{
+  "experiment_label": "experiment-idle-node-timing",
+  "region": "us-east-1",
+  "node_name": "ip-10-0-36-75.ec2.internal",
+  "nodeclaim_name": "gpu-spot-44zhr",
+  "instance_id": "i-088f9a3f4fd947096",
+  "instance_type": "g5.xlarge",
+  "availability_zone": "us-east-1c",
+  "capacity_type": "on-demand",
+  "disruption_config": {
+    "budgets": [
+      {
+        "nodes": "10%"
+      }
+    ],
+    "consolidateAfter": "60s",
+    "consolidationPolicy": "WhenEmpty"
+  },
+  "timestamps_utc": {
+    "helm_uninstall_requested": "2026-12-22T10:27:58.548917Z",
+    "pod_deleted": "2026-12-22T10:28:05.956184Z",
+    "karpenter_disrupting_empty": "2026-12-22T10:29:17.449Z",
+    "nodeclaim_deletion_timestamp": "2026-12-22T10:29:17Z",
+    "nodeclaim_drained": "2026-12-22T10:29:22Z",
+    "ec2_shutting_down_observed": "2026-12-22T10:29:22.555518Z",
+    "ec2_shutting_down_reason_gmt": "User initiated (2026-12-22 10:29:23 GMT)",
+    "node_gone": "2026-12-22T10:34:42.950453Z",
+    "nodeclaim_gone": "2026-12-22T10:34:42.950453Z",
+    "ec2_terminated_observed": "2026-12-22T10:34:42.950453Z",
+    "ec2_shutting_down_aws_utc": "2026-12-22T10:29:23Z"
+  },
+  "ec2_state_transitions": [
+    {
+      "utc": "2026-12-22T10:28:05.956330Z",
+      "state": "running",
+      "reason": ""
+    },
+    {
+      "utc": "2026-12-22T10:29:22.555518Z",
+      "state": "shutting-down",
+      "reason": "User initiated (2026-12-22 10:29:23 GMT)"
+    },
+    {
+      "utc": "2026-12-22T10:34:42.950453Z",
+      "state": "terminated",
+      "reason": "User initiated (2026-12-22 10:29:23 GMT)"
+    }
+  ],
+  "karpenter_events": [
+    {
+      "time": "2026-12-22T10:09:10Z",
+      "kind": "NodeClaim",
+      "reason": "Launched",
+      "message": "Status condition transitioned, Type: Launched, Status: Unknown -> True, Reason: Launched"
+    },
+    {
+      "time": "2026-12-22T10:09:14Z",
+      "kind": "NodeClaim",
+      "reason": "DisruptionBlocked",
+      "message": "Nodeclaim does not have an associated node"
+    },
+    {
+      "time": "2026-12-22T10:09:32Z",
+      "kind": "Node",
+      "reason": "Starting",
+      "message": "Starting kubelet."
+    },
+    {
+      "time": "2026-12-22T10:09:32Z",
+      "kind": "Node",
+      "reason": "InvalidDiskCapacity",
+      "message": "invalid capacity 0 on image filesystem"
+    },
+    {
+      "time": "2026-12-22T10:09:32Z",
+      "kind": "Node",
+      "reason": "NodeHasSufficientMemory",
+      "message": "Node ip-10-0-36-75.ec2.internal status is now: NodeHasSufficientMemory"
+    },
+    {
+      "time": "2026-12-22T10:09:32Z",
+      "kind": "Node",
+      "reason": "NodeHasNoDiskPressure",
+      "message": "Node ip-10-0-36-75.ec2.internal status is now: NodeHasNoDiskPressure"
+    },
+    {
+      "time": "2026-12-22T10:09:32Z",
+      "kind": "Node",
+      "reason": "NodeHasSufficientPID",
+      "message": "Node ip-10-0-36-75.ec2.internal status is now: NodeHasSufficientPID"
+    },
+    {
+      "time": "2026-12-22T10:09:32Z",
+      "kind": "Node",
+      "reason": "NodeAllocatableEnforced",
+      "message": "Updated Node Allocatable limit across pods"
+    },
+    {
+      "time": "2026-12-22T10:09:36Z",
+      "kind": "NodeClaim",
+      "reason": "Registered",
+      "message": "Status condition transitioned, Type: Registered, Status: Unknown -> True, Reason: Registered"
+    },
+    {
+      "time": "2026-12-22T10:09:36Z",
+      "kind": "Node",
+      "reason": "Synced",
+      "message": "Node synced successfully"
+    },
+    {
+      "time": "2026-12-22T10:09:37Z",
+      "kind": "Node",
+      "reason": "RegisteredNode",
+      "message": "Node ip-10-0-36-75.ec2.internal event: Registered Node ip-10-0-36-75.ec2.internal in Controller"
+    },
+    {
+      "time": "2026-12-22T10:09:39.603862Z",
+      "kind": "Node",
+      "reason": "Starting",
+      "message": null
+    },
+    {
+      "time": "2026-12-22T10:09:45Z",
+      "kind": "Node",
+      "reason": "DisruptionBlocked",
+      "message": "Node isn't initialized"
+    },
+    {
+      "time": "2026-12-22T10:09:48Z",
+      "kind": "Node",
+      "reason": "NodeReady",
+      "message": "Node ip-10-0-36-75.ec2.internal status is now: NodeReady"
+    },
+    {
+      "time": "2026-12-22T10:09:48Z",
+      "kind": "Node",
+      "reason": "Ready",
+      "message": "Status condition transitioned, Type: Ready, Status: False -> True, Reason: KubeletReady, Message: kubelet is posting ready status"
+    },
+    {
+      "time": "2026-12-22T10:09:56Z",
+      "kind": "NodeClaim",
+      "reason": "Initialized",
+      "message": "Status condition transitioned, Type: Initialized, Status: Unknown -> True, Reason: Initialized"
+    },
+    {
+      "time": "2026-12-22T10:09:56Z",
+      "kind": "NodeClaim",
+      "reason": "Ready",
+      "message": "Status condition transitioned, Type: Ready, Status: Unknown -> True, Reason: Ready"
+    },
+    {
+      "time": "2026-12-22T10:25:20Z",
+      "kind": "NodeClaim",
+      "reason": "Unconsolidatable",
+      "message": "NodePool \"gpu-spot\" has consolidation policy WhenEmpty, but node is not empty"
+    },
+    {
+      "time": "2026-12-22T10:25:20Z",
+      "kind": "Node",
+      "reason": "Unconsolidatable",
+      "message": "NodePool \"gpu-spot\" has consolidation policy WhenEmpty, but node is not empty"
+    },
+    {
+      "time": "2026-12-22T10:29:17Z",
+      "kind": "NodeClaim",
+      "reason": "DisruptionTerminating",
+      "message": "Disrupting NodeClaim: Empty"
+    },
+    {
+      "time": "2026-12-22T10:29:17Z",
+      "kind": "Node",
+      "reason": "DisruptionTerminating",
+      "message": "Disrupting Node: Empty"
+    },
+    {
+      "time": "2026-12-22T10:29:17Z",
+      "kind": "Node",
+      "reason": "FailedDraining",
+      "message": "Failed to drain node, 1 pods are waiting to be evicted"
+    },
+    {
+      "time": "2026-12-22T10:29:23Z",
+      "kind": "NodeClaim",
+      "reason": "Drained",
+      "message": "Status condition transitioned, Type: Drained, Status: Unknown -> True, Reason: Drained"
+    },
+    {
+      "time": "2026-12-22T10:29:23Z",
+      "kind": "Node",
+      "reason": "Shutdown",
+      "message": "Shutdown manager detected shutdown event"
+    },
+    {
+      "time": "2026-12-22T10:29:23Z",
+      "kind": "Node",
+      "reason": "NodeNotReady",
+      "message": "Node ip-10-0-36-75.ec2.internal status is now: NodeNotReady"
+    },
+    {
+      "time": "2026-12-22T10:29:23Z",
+      "kind": "Node",
+      "reason": "Ready",
+      "message": "Status condition transitioned, Type: Ready, Status: True -> False, Reason: KubeletNotReady, Message: node is shutting down"
+    },
+    {
+      "time": "2026-12-22T10:30:22Z",
+      "kind": "Node",
+      "reason": "MemoryPressure",
+      "message": "Status condition transitioned, Type: MemoryPressure, Status: False -> Unknown, Reason: NodeStatusUnknown, Message: Kubelet stopped posting node status."
+    },
+    {
+      "time": "2026-12-22T10:30:22Z",
+      "kind": "Node",
+      "reason": "DiskPressure",
+      "message": "Status condition transitioned, Type: DiskPressure, Status: False -> Unknown, Reason: NodeStatusUnknown, Message: Kubelet stopped posting node status."
+    },
+    {
+      "time": "2026-12-22T10:30:22Z",
+      "kind": "Node",
+      "reason": "PIDPressure",
+      "message": "Status condition transitioned, Type: PIDPressure, Status: False -> Unknown, Reason: NodeStatusUnknown, Message: Kubelet stopped posting node status."
+    },
+    {
+      "time": "2026-12-22T10:30:22Z",
+      "kind": "Node",
+      "reason": "Ready",
+      "message": "Status condition transitioned, Type: Ready, Status: False -> Unknown, Reason: NodeStatusUnknown, Message: Kubelet stopped posting node status."
+    },
+    {
+      "time": "2026-12-22T10:33:18Z",
+      "kind": "NodeClaim",
+      "reason": "DisruptionBlocked",
+      "message": "Node is deleting or marked for deletion"
+    },
+    {
+      "time": "2026-12-22T10:33:18Z",
+      "kind": "Node",
+      "reason": "DisruptionBlocked",
+      "message": "Node is deleting or marked for deletion"
+    },
+    {
+      "time": "2026-12-22T10:34:38Z",
+      "kind": "NodeClaim",
+      "reason": "InstanceTerminating",
+      "message": "Instance is terminating"
+    },
+    {
+      "time": "2026-12-22T10:34:38Z",
+      "kind": "Node",
+      "reason": "InstanceTerminating",
+      "message": "Instance is terminating"
+    },
+    {
+      "time": "2026-12-22T10:34:42Z",
+      "kind": "Node",
+      "reason": "RemovingNode",
+      "message": "Node ip-10-0-36-75.ec2.internal event: Removing Node ip-10-0-36-75.ec2.internal from Controller"
+    }
+  ],
+  "durations_s": {
+    "pod_deleted_to_karpenter_disrupting_s": 71.49,
+    "pod_deleted_to_nodeclaim_deletion_s": 71.04,
+    "pod_deleted_to_nodeclaim_drained_s": 76.04,
+    "pod_deleted_to_ec2_shutting_down_s": 77.04,
+    "ec2_shutting_down_to_terminated_s": 319.95,
+    "pod_deleted_to_node_gone_s": 396.99,
+    "pod_deleted_to_nodeclaim_gone_s": 396.99,
+    "pod_deleted_to_ec2_terminated_s": 396.99
+  },
+  "billable_idle_minutes_per_scale_down": 1.284,
+  "total_scale_down_minutes_to_terminated": 6.617
+}

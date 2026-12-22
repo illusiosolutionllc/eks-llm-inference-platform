@@ -5,7 +5,7 @@ TF_DIR := platform/terraform
 AWS_REGION ?= us-east-1
 CLUSTER_NAME ?= eks-llm-inference
 
-.PHONY: help plan up down leftovers kubeconfig lint gpu-smoke cold-start verify-chart
+.PHONY: help plan up down leftovers kubeconfig lint gpu-smoke cold-start verify-chart bench
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -87,3 +87,28 @@ verify-chart: ## Milestone 2.2: verify vLLM Helm chart installs with 2 models on
 	@echo "- Writes run log -> docs/runs/$(shell date -u +%Y-%m-%d)-m22-chart-matrix.md"
 	@echo "==========================================="
 	@./scripts/verify-vllm-matrix.sh
+
+bench: ## Run vLLM serving benchmark harness (workloads 128/128, 2k/256, shared-prefix; raw JSON per run)
+	@echo "=== Resources used by make bench ==="
+	@echo "- Deploys platform/charts/vllm in namespace 'inference' per instance in INSTANCES=$(or $(INSTANCES),g5.xlarge,g6.xlarge)"
+	@echo "- Runs vllm bench serve (model=$(or $(MODEL),Qwen/Qwen2.5-1.5B-Instruct), workloads=$(or $(WORKLOADS),short-chat,long-context), mode=$(or $(LOAD_MODE),closed_loop), concurrencies=$(or $(CONCURRENCIES),1,4,16,32), trials=$(or $(TRIALS),3))"
+	@echo "- Client pod runs on non-GPU system nodes (workload=system) with the pinned vLLM image"
+	@echo "- Schema-validated raw JSONs -> $(or $(OUT_DIR),bench/results/$(shell date -u +%Y-%m-%d))/"
+	@echo "===================================="
+	@set -a; [ -f .env ] && source .env; set +a; \
+	uv run --no-project --with jsonschema --with rfc3339-validator \
+		python bench/harness/run_bench.py \
+		--model "$(or $(MODEL),Qwen/Qwen2.5-1.5B-Instruct)" \
+		--instances "$(or $(INSTANCES),g5.xlarge,g6.xlarge)" \
+		--workloads "$(or $(WORKLOADS),short-chat,long-context)" \
+		--load-mode "$(or $(LOAD_MODE),closed_loop)" \
+		--concurrencies "$(or $(CONCURRENCIES),1,4,16,32)" \
+		--trials "$(or $(TRIALS),3)" \
+		--num-prompts "$(or $(NUM_PROMPTS),200)" \
+		--num-warmups "$(or $(NUM_WARMUPS),16)" \
+		--region "$${AWS_REGION:-$(AWS_REGION)}" \
+		$(if $(OUT_DIR),--out-dir "$(OUT_DIR)",) \
+		$(if $(EXPERIMENT_LABEL),--experiment-label "$(EXPERIMENT_LABEL)",) \
+		$(if $(CLIENT_PLACEMENT),--client-placement "$(CLIENT_PLACEMENT)",) \
+		$(if $(IMAGE_REPO),--image-repo "$(IMAGE_REPO)",) \
+		$(if $(UNINSTALL_AFTER),--uninstall-after,)

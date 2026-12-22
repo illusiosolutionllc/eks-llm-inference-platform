@@ -1,0 +1,156 @@
+{
+  "experiment_label": "experiment-spot-probe",
+  "captured_at_utc": "2026-12-22T10:02:38Z",
+  "region": "us-east-1",
+  "vpc_availability_zones": ["us-east-1a", "us-east-1b", "us-east-1c"],
+  "az_name_to_id": {
+    "us-east-1a": "use1-az1",
+    "us-east-1b": "use1-az2",
+    "us-east-1c": "use1-az4",
+    "us-east-1d": "use1-az6",
+    "us-east-1e": "use1-az3",
+    "us-east-1f": "use1-az5"
+  },
+  "placement_scores_and_prices": [
+    {
+      "instance_type": "g5.xlarge",
+      "gpu": "1x NVIDIA A10G (24 GiB)",
+      "vcpus": 4,
+      "region_score": 2,
+      "single_az_scores": {
+        "us-east-1a (use1-az1)": 1,
+        "us-east-1b (use1-az2)": 1,
+        "us-east-1c (use1-az4)": 1,
+        "us-east-1f (use1-az5)": 1,
+        "us-east-1d (use1-az6)": 1
+      },
+      "on_demand_usd_hr": 1.006,
+      "spot_usd_hr_by_az": {
+        "us-east-1a": 0.6110,
+        "us-east-1b": 0.8959,
+        "us-east-1c": 0.7241,
+        "us-east-1d": 0.6690,
+        "us-east-1f": 0.8098
+      }
+    },
+    {
+      "instance_type": "g6.xlarge",
+      "gpu": "1x NVIDIA L4 (24 GiB)",
+      "vcpus": 4,
+      "region_score": 6,
+      "single_az_scores": {
+        "us-east-1a (use1-az1)": 1,
+        "us-east-1b (use1-az2)": 1,
+        "us-east-1c (use1-az4)": 2,
+        "us-east-1f (use1-az5)": 1,
+        "us-east-1d (use1-az6)": 1
+      },
+      "on_demand_usd_hr": 0.8048,
+      "spot_usd_hr_by_az": {
+        "us-east-1a": 0.6497,
+        "us-east-1b": 0.7307,
+        "us-east-1c": 0.7195,
+        "us-east-1d": 0.7098,
+        "us-east-1f": 0.7454
+      }
+    },
+    {
+      "instance_type": "g5.2xlarge",
+      "gpu": "1x NVIDIA A10G (24 GiB)",
+      "vcpus": 8,
+      "region_score": 9,
+      "single_az_scores": {
+        "us-east-1a (use1-az1)": 2,
+        "us-east-1b (use1-az2)": 3,
+        "us-east-1c (use1-az4)": 3,
+        "us-east-1f (use1-az5)": 3,
+        "us-east-1d (use1-az6)": 3
+      },
+      "on_demand_usd_hr": 1.212,
+      "spot_usd_hr_by_az": {
+        "us-east-1a": 0.9510,
+        "us-east-1b": 0.9333,
+        "us-east-1c": 0.8356,
+        "us-east-1d": 0.9501,
+        "us-east-1f": 0.9589
+      }
+    },
+    {
+      "instance_type": "g6.2xlarge",
+      "gpu": "1x NVIDIA L4 (24 GiB)",
+      "vcpus": 8,
+      "region_score": 9,
+      "single_az_scores": {
+        "us-east-1a (use1-az1)": 3,
+        "us-east-1b (use1-az2)": 8,
+        "us-east-1c (use1-az4)": 1,
+        "us-east-1f (use1-az5)": 1,
+        "us-east-1d (use1-az6)": 1
+      },
+      "on_demand_usd_hr": 0.9776,
+      "spot_usd_hr_by_az": {
+        "us-east-1a": 0.8100,
+        "us-east-1b": 0.7675,
+        "us-east-1c": 0.8275,
+        "us-east-1d": 0.7833,
+        "us-east-1f": 0.6762
+      }
+    },
+    {
+      "instance_type": "g6e.xlarge",
+      "gpu": "1x NVIDIA L40S (48 GiB)",
+      "vcpus": 4,
+      "region_score": 1,
+      "single_az_scores": {
+        "us-east-1a (use1-az1)": 1,
+        "us-east-1b (use1-az2)": 1,
+        "us-east-1c (use1-az4)": 1,
+        "us-east-1d (use1-az6)": 1
+      },
+      "on_demand_usd_hr": 1.861,
+      "spot_usd_hr_by_az": {
+        "us-east-1a": 1.7326,
+        "us-east-1b": 1.7404,
+        "us-east-1c": 1.3712,
+        "us-east-1d": 1.6648
+      }
+    }
+  ],
+  "live_spot_only_probe": {
+    "allowed_instance_types": ["g5.xlarge", "g6.xlarge", "g5.2xlarge", "g6.2xlarge"],
+    "capacity_type_requirement": ["spot"],
+    "nodepool_limits_cpu": "8",
+    "spot_filled": true,
+    "filled_instance_type": "g5.2xlarge",
+    "filled_availability_zone": "us-east-1c",
+    "filled_spot_price_usd_hr": 0.8356,
+    "nodeclaim_name": "gpu-spot-4j2lm",
+    "node_name": "ip-10-0-47-61.ec2.internal",
+    "instance_id": "i-0b8fd1be39530ab2e",
+    "ami_id": "ami-06cbd68e90158f1e7",
+    "insufficient_capacity_errors": 0,
+    "timestamps_utc": {
+      "pod_created": "2026-12-22T10:01:11Z",
+      "nodeclaim_created": "2026-12-22T10:01:12.595Z",
+      "nodeclaim_launched": "2026-12-22T10:01:21.421Z",
+      "nodeclaim_registered": "2026-12-22T10:01:50.065Z",
+      "nodeclaim_initialized_ready": "2026-12-22T10:02:10.324Z",
+      "pod_scheduled": "2026-12-22T10:02:10.308Z",
+      "container_started": "2026-12-22T10:02:14Z",
+      "nodepool_reverted": "2026-12-22T10:02:29Z"
+    },
+    "durations_s": {
+      "pod_created_to_spot_launched_s": 10.4,
+      "nodeclaim_created_to_spot_launched_s": 8.8,
+      "pod_created_to_node_ready_s": 59.3,
+      "pod_created_to_container_started_s": 63.0
+    },
+    "nodepool_reverted_cleanly": true
+  },
+  "prior_same_day_single_type_spot_observations": {
+    "g5.xlarge_only": "InsufficientInstanceCapacity across us-east-1a/b/c during Milestone 2.1/2.2 runs; fell back to on-demand.",
+    "g6.xlarge_only": "InsufficientInstanceCapacity on Spot CreateFleet at 2026-12-22T09:08:10Z; fell back to on-demand in us-east-1c."
+  },
+  "verdict_for_dec_26": "Spot is NOT realistic for g5.xlarge/g6.xlarge alone (region scores 2/10 and 6/10, single-AZ 1-2/10, repeated InsufficientInstanceCapacity today). Spot IS realistic if g5.2xlarge and g6.2xlarge (region scores 9/10; g6.2xlarge 8/10 in us-east-1b; g5.2xlarge filled first try in 8.8s at $0.8356/hr) are included within the 8-vCPU ceiling."
+}
+

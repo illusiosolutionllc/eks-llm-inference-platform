@@ -1,0 +1,133 @@
+{
+  "schema_version": "1.0.0",
+  "run_id": "20261222T105728Z-g5xl-fresh-node-r2",
+  "scenario": "fresh-node",
+  "run_index": 2,
+  "outcome": "ok",
+  "failure_reason": null,
+  "experiment_label": "experiment-ecr-mirror",
+  "provenance": {
+    "region": "us-east-1",
+    "availability_zone": "us-east-1a",
+    "instance_type": "g5.xlarge",
+    "capacity_type": "on-demand",
+    "ami_id": "ami-06cbd68e90158f1e7",
+    "kubernetes_version": "v1.36.5-eks-91f89a9",
+    "karpenter_version": "1.15.4",
+    "gpu_name": "NVIDIA A10G",
+    "gpu_driver_version": "580.196.11",
+    "node_name": "ip-10-0-11-140.ec2.internal",
+    "instance_id": "i-08daf4029d7008502",
+    "nodeclaim_name": "gpu-spot-66bxc",
+    "repo_commit_sha": "6ae1c71459ab8142d0de847cd7543fe039d45023"
+  },
+  "prices": {
+    "currency": "USD",
+    "spot_price_start_usd_hr": 0.611,
+    "spot_price_source": "aws ec2 describe-spot-price-history",
+    "on_demand_price_usd_hr": 1.006,
+    "on_demand_price_source": "aws pricing get-products",
+    "retrieved_at_utc": "2026-12-22T11:14:41.866943Z"
+  },
+  "artifact": {
+    "image_digest": "ecr-us-east-1/eks-llm-inference/vllm-openai:v0.35.0@sha256:626d4b152473e627bf5e90e91e4e37a654e9e3701c27926e89acec55a6cc3c56",
+    "image_size_bytes": 9998305618,
+    "model_id": "Qwen/Qwen2.5-1.5B-Instruct",
+    "model_revision": "989aa7980e4cf806f80c7fef2b1adb7bc71aa306",
+    "model_size_bytes": 3098973447,
+    "model_checkpoint_size_gib": 2.88,
+    "chart_version": "0.1.0",
+    "vllm_version": "0.35.0",
+    "compile_cache": "cold",
+    "weights_cache": "cold",
+    "probes": {
+      "startup": {
+        "path": "/health",
+        "port": "http",
+        "initialDelaySeconds": 15,
+        "periodSeconds": 10,
+        "timeoutSeconds": 5,
+        "failureThreshold": 60,
+        "successThreshold": 1
+      },
+      "readiness": {
+        "path": "/health",
+        "port": "http",
+        "initialDelaySeconds": 0,
+        "periodSeconds": 10,
+        "timeoutSeconds": 5,
+        "failureThreshold": 3,
+        "successThreshold": 1
+      },
+      "liveness": {
+        "path": "/health",
+        "port": "http",
+        "initialDelaySeconds": 0,
+        "periodSeconds": 30,
+        "timeoutSeconds": 5,
+        "failureThreshold": 3,
+        "successThreshold": 1
+      }
+    }
+  },
+  "timestamps_utc": {
+    "pod_created": "2026-12-22T10:57:29Z",
+    "nodeclaim_created": "2026-12-22T10:57:40Z",
+    "nodeclaim_launched": "2026-12-22T10:57:43Z",
+    "nodeclaim_registered": "2026-12-22T10:58:05Z",
+    "nodeclaim_initialized": "2026-12-22T10:58:25Z",
+    "node_ready": "2026-12-22T10:58:15Z",
+    "pod_scheduled": "2026-12-22T10:58:25Z",
+    "image_pulling": "2026-12-22T10:58:26Z",
+    "image_pulled": "2026-12-22T11:03:34Z",
+    "container_created": "2026-12-22T11:03:34Z",
+    "container_started": "2026-12-22T11:03:38Z",
+    "weights_download_start": "2026-12-22T11:04:38.498566Z",
+    "weights_download_end": "2026-12-22T11:04:52.373887213Z",
+    "weights_loaded": "2026-12-22T11:04:59.834089140Z",
+    "torch_compile_start": "2026-12-22T11:05:00.461612840Z",
+    "torch_compile_end": "2026-12-22T11:05:22.625565116Z",
+    "engine_init_done": "2026-12-22T11:05:38.974277818Z",
+    "application_startup_complete": "2026-12-22T11:05:40.495399228Z",
+    "pod_ready": "2026-12-22T11:05:45Z",
+    "first_request_sent": "2026-12-22T11:14:23.803654Z",
+    "first_request_first_token": "2026-12-22T11:14:23.867437Z"
+  },
+  "durations_s": {
+    "gap_pod_created_to_nodeclaim_s": 11.0,
+    "node_ready_s": 35.0,
+    "gap_node_ready_to_pod_scheduled_s": 10.0,
+    "gap_pod_created_to_pod_scheduled_s": 56.0,
+    "image_pull_s": 308.0,
+    "kubelet_image_pull_s": 308.011,
+    "gap_image_pulled_to_container_created_s": 0.0,
+    "gap_container_created_to_started_s": 4.0,
+    "weights_download_s": 13.875,
+    "weights_load_s": 7.42,
+    "weights_download_to_loaded_s": 21.336,
+    "torch_compile_s": 22.16,
+    "engine_init_s": 38.79,
+    "engine_ready_s": 127.0,
+    "startup_complete_to_pod_ready_s": 4.505,
+    "total_pod_created_to_ready_s": 496.0
+  },
+  "first_request": {
+    "ttft_ms": 63.739,
+    "e2el_ms": 228.594,
+    "http_status": 200,
+    "completion_tokens": 21,
+    "model": "Qwen/Qwen2.5-1.5B-Instruct"
+  },
+  "spot_events": {
+    "interruptions": 0,
+    "insufficient_capacity_failures": 1,
+    "minutes_of_work_redone": 0.0,
+    "events": [
+      {
+        "timestamp_utc": "2026-12-22T10:57:32Z",
+        "event_type": "insufficient_capacity",
+        "detail": "NodeClaim gpu-spot-8x57n nominated for this pod failed to launch: creating instance, insufficient capacity, with fleet error(s), UnfulfillableCapacity: Unable to fulfill capacity due to your request configuration. Please adjust your request and try again. (aws-error-code=UnfulfillableCapacity, aws-operation-name=CreateFleet, aws-request-id=65e088f7-d4dc-4f94-876b-d76478605862, aws-service-name=EC2, aws-status-code=200)"
+      }
+    ]
+  }
+}

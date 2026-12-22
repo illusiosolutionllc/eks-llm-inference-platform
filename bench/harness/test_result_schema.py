@@ -242,3 +242,16 @@ def test_summarize_trials_median_minmax_and_rerun_rule():
     noisy = summarize_trials([95.0, 100.0, 112.0])
     assert noisy["median"] == 100.0
     assert noisy["needs_rerun"] is True
+
+
+def test_experiment_label_allows_single_trial_but_official_requires_three():
+    exp = _sample_ok_result()
+    exp["experiment_label"] = "experiment-harness-smoke-test"
+    exp["workload"]["trial_count"] = 1
+    validate_result(exp)
+
+    official = _sample_ok_result()
+    official["experiment_label"] = None
+    official["workload"]["trial_count"] = 1
+    with pytest.raises(ValidationError):
+        validate_result(official)

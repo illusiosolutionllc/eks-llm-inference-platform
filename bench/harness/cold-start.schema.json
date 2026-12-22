@@ -44,6 +44,10 @@
     "failure_reason": {
       "type": ["string", "null"]
     },
+    "experiment_label": {
+      "type": ["string", "null"],
+      "description": "Non-null label when this run is a non-benchmark experiment (e.g. 'experiment-ecr-mirror')."
+    },
     "provenance": {
       "type": "object",
       "additionalProperties": false,

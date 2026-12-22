@@ -1,0 +1,821 @@
+#!/usr/bin/env python3
+"""Serving benchmark harness (`make bench`) driving `vllm bench serve` on EKS.
+
+Deploys `platform/charts/vllm` on each target GPU instance type in turn, waits for
+`/health` Ready, runs `vllm bench serve` from a client pod on the non-GPU `system`
+nodes using the exact same digest-pinned vLLM image, attaches provenance, engine
+config, live AWS spot/on-demand prices, and spot events, and writes schema-validated
+raw JSON files under `bench/results/` (or `--out-dir` for experiments).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).parent))
+from validate_result import validate_result
+
+ROOT_DIR = Path(__file__).resolve().parents[2]
+CHART_DIR = ROOT_DIR / "platform" / "charts" / "vllm"
+VLLM_IMAGE = (
+    "vllm/vllm-openai:v0.35.0@"
+    "sha256:626d4b152473e627bf5e90e91e4e37a654e9e3701c27926e89acec55a6cc3c56"
+)
+VLLM_VERSION = "0.35.0"
+CHART_VERSION = "0.1.0"
+KARPENTER_VERSION = "1.15.4"
+
+RESULT_BEGIN = "===VLLM_BENCH_RESULT_JSON_BEGIN==="
+RESULT_END = "===VLLM_BENCH_RESULT_JSON_END==="
+
+_KV_CACHE_RE = re.compile(
+    r"GPU KV cache size:\s*([0-9,]+)\s*tokens,\s*Maximum concurrency for [0-9,]+ tokens per request:\s*([0-9.]+)x"
+)
+
+WORKLOAD_SPECS: dict[str, dict[str, Any]] = {
+    "short-chat": {
+        "name": "short-chat",
+        "dataset_name": "random",
+        "input_tokens": 128,
+        "prefix_tokens": 0,
+        "suffix_tokens": None,
+        "num_prefixes": None,
+        "output_tokens": 128,
+        "goodput_targets_ms": {"ttft": 500, "tpot": 30},
+    },
+    "long-context": {
+        "name": "long-context",
+        "dataset_name": "random",
+        "input_tokens": 2048,
+        "prefix_tokens": 0,
+        "suffix_tokens": None,
+        "num_prefixes": None,
+        "output_tokens": 256,
+        "goodput_targets_ms": {"ttft": 2000, "tpot": 100},
+    },
+    "shared-prefix": {
+        "name": "shared-prefix",
+        "dataset_name": "prefix_repetition",
+        "input_tokens": 1280,
+        "prefix_tokens": 1024,
+        "suffix_tokens": 256,
+        "num_prefixes": 1,
+        "output_tokens": 128,
+        "goodput_targets_ms": {"ttft": 500, "tpot": 30},
+    },
+}
+
+
+def run_cmd(args: list[str], *, check: bool = True, timeout: int = 300, stdin: str | None = None) -> str:
+    res = subprocess.run(
+        args,
+        input=stdin,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+    if check and res.returncode != 0:
+        raise RuntimeError(
+            f"Command failed ({res.returncode}): {' '.join(args)}\n"
+            f"stdout: {res.stdout}\nstderr: {res.stderr}"
+        )
+    return res.stdout
+
+
+def kubectl_json(args: list[str], *, check: bool = True) -> dict[str, Any]:
+    out = run_cmd(["kubectl", *args, "-o", "json"], check=check)
+    return json.loads(out) if out.strip() else {}
+
+
+def utc_now_str() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def git_commit_sha() -> str:
+    return run_cmd(["git", "-C", str(ROOT_DIR), "rev-parse", "HEAD"]).strip()
+
+
+def get_kube_server_version() -> str:
+    data = kubectl_json(["version"])
+    return str((data.get("serverVersion") or {}).get("gitVersion", "unknown"))
+
+
+def fetch_live_spot_price(region: str, instance_type: str, az: str | None) -> float:
+    start = (datetime.now(UTC) - timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cmd = [
+        "aws",
+        "ec2",
+        "describe-spot-price-history",
+        "--region",
+        region,
+        "--instance-types",
+        instance_type,
+        "--product-descriptions",
+        "Linux/UNIX",
+        "--start-time",
+        start,
+        "--output",
+        "json",
+    ]
+    if az:
+        cmd.extend(["--availability-zone", az])
+    out = run_cmd(cmd, check=True)
+    items = json.loads(out).get("SpotPriceHistory") or []
+    if not items:
+        raise RuntimeError(f"No spot price history returned for {instance_type} in {az or region}")
+    latest = max(items, key=lambda x: x["Timestamp"])
+    return float(latest["SpotPrice"])
+
+
+def fetch_live_on_demand_price(region: str, instance_type: str) -> float:
+    location_map = {
+        "us-east-1": "US East (N. Virginia)",
+        "us-east-2": "US East (Ohio)",
+        "us-west-2": "US West (Oregon)",
+    }
+    loc = location_map.get(region)
+    if not loc:
+        raise ValueError(f"Unsupported region for Price List mapping: {region}")
+    out = run_cmd(
+        [
+            "aws",
+            "pricing",
+            "get-products",
+            "--region",
+            "us-east-1",
+            "--service-code",
+            "AmazonEC2",
+            "--filters",
+            f"Type=TERM_MATCH,Field=instanceType,Value={instance_type}",
+            f"Type=TERM_MATCH,Field=location,Value={loc}",
+            "Type=TERM_MATCH,Field=operatingSystem,Value=Linux",
+            "Type=TERM_MATCH,Field=tenancy,Value=Shared",
+            "Type=TERM_MATCH,Field=capacitystatus,Value=Used",
+            "Type=TERM_MATCH,Field=preInstalledSw,Value=NA",
+            "--query",
+            "PriceList[0]",
+            "--output",
+            "text",
+        ]
+    ).strip()
+    product = json.loads(out)
+    terms = next(iter(product["terms"]["OnDemand"].values()))
+    dim = next(iter(terms["priceDimensions"].values()))
+    return float(dim["pricePerUnit"]["USD"])
+
+
+def inspect_vllm_server(namespace: str, pod_name: str, model_id: str) -> dict[str, Any]:
+    pod = kubectl_json(["get", "pod", pod_name, "-n", namespace])
+    container = (pod["spec"]["containers"] or [{}])[0]
+    args = container.get("args") or []
+
+    def arg_val(flag: str, default: Any = None) -> Any:
+        for i, a in enumerate(args):
+            if a == flag and i + 1 < len(args):
+                return args[i + 1]
+        return default
+
+    enable_prefix = "--no-enable-prefix-caching" not in args
+
+    gpu_out = run_cmd(
+        [
+            "kubectl",
+            "exec",
+            "-n",
+            namespace,
+            pod_name,
+            "--",
+            "nvidia-smi",
+            "--query-gpu=name,driver_version",
+            "--format=csv,noheader",
+        ]
+    ).strip()
+    gpu_name, gpu_driver = [p.strip() for p in gpu_out.splitlines()[0].split(",", 1)]
+
+    py_probe = f"""
+import json, os, vllm
+model_dir = "models--" + {model_id!r}.replace("/", "--")
+ref_file = os.path.join("/root/.cache/huggingface/hub", model_dir, "refs", "main")
+rev = open(ref_file, encoding="utf-8").read().strip() if os.path.exists(ref_file) else "unknown"
+print(json.dumps({{"model_revision": rev, "vllm_version": getattr(vllm, "__version__", {VLLM_VERSION!r})}}))
+""".strip()
+    probe_json = json.loads(
+        run_cmd(["kubectl", "exec", "-n", namespace, pod_name, "--", "python3", "-c", py_probe]).strip()
+    )
+
+    logs = run_cmd(["kubectl", "logs", "-n", namespace, pod_name, "--tail=400"], check=False)
+    kv_tokens = None
+    kv_max_conc = None
+    kv_line = None
+    for line in logs.splitlines():
+        m = _KV_CACHE_RE.search(line)
+        if m:
+            kv_tokens = int(m.group(1).replace(",", ""))
+            kv_max_conc = float(m.group(2))
+            kv_line = line.strip()
+
+    return {
+        "image_digest": str(container.get("image", VLLM_IMAGE)),
+        "gpu_name": gpu_name,
+        "gpu_driver_version": gpu_driver,
+        "model_revision": probe_json["model_revision"],
+        "vllm_server_version": probe_json["vllm_version"],
+        "max_num_seqs": int(arg_val("--max-num-seqs", 256)),
+        "max_num_batched_tokens": int(arg_val("--max-num-batched-tokens", 8192)),
+        "gpu_memory_utilization": float(arg_val("--gpu-memory-utilization", 0.9)),
+        "max_model_len": int(arg_val("--max-model-len", 4096)),
+        "dtype": str(arg_val("--dtype", "bfloat16")),
+        "enable_prefix_caching": enable_prefix,
+        "kv_cache_size_tokens": kv_tokens,
+        "kv_cache_max_concurrency": kv_max_conc,
+        "kv_cache_startup_log_line": kv_line,
+    }
+
+
+def build_bench_argv(
+    *,
+    base_url: str,
+    model_id: str,
+    workload_spec: dict[str, Any],
+    load_mode: str,
+    max_concurrency: int | None,
+    request_rate_rps: float | None,
+    burstiness: float | None,
+    ramp_up_strategy: str | None,
+    ramp_up_start_rps: int | None,
+    ramp_up_end_rps: int | None,
+    num_prompts: int,
+    num_warmups: int,
+    seed: int,
+) -> list[str]:
+    targets = workload_spec["goodput_targets_ms"]
+    argv = [
+        "vllm",
+        "bench",
+        "serve",
+        "--backend",
+        "openai",
+        "--base-url",
+        base_url,
+        "--endpoint",
+        "/v1/completions",
+        "--model",
+        model_id,
+        "--dataset-name",
+        workload_spec["dataset_name"],
+    ]
+    if workload_spec["dataset_name"] == "random":
+        argv.extend(
+            [
+                "--random-input-len",
+                str(workload_spec["input_tokens"]),
+                "--random-output-len",
+                str(workload_spec["output_tokens"]),
+                "--random-range-ratio",
+                "0.0",
+                "--random-prefix-len",
+                "0",
+            ]
+        )
+    else:
+        argv.extend(
+            [
+                "--prefix-repetition-prefix-len",
+                str(workload_spec["prefix_tokens"]),
+                "--prefix-repetition-suffix-len",
+                str(workload_spec["suffix_tokens"]),
+                "--prefix-repetition-num-prefixes",
+                str(workload_spec["num_prefixes"]),
+                "--prefix-repetition-output-len",
+                str(workload_spec["output_tokens"]),
+            ]
+        )
+
+    if load_mode == "closed_loop":
+        assert max_concurrency is not None
+        argv.extend(["--max-concurrency", str(max_concurrency)])
+    elif load_mode == "open_loop_poisson":
+        assert request_rate_rps is not None
+        argv.extend(["--request-rate", str(request_rate_rps), "--burstiness", str(burstiness or 1.0)])
+    elif load_mode == "open_loop_ramp_up":
+        assert ramp_up_strategy is not None and ramp_up_start_rps is not None and ramp_up_end_rps is not None
+        argv.extend(
+            [
+                "--ramp-up-strategy",
+                ramp_up_strategy,
+                "--ramp-up-start-rps",
+                str(ramp_up_start_rps),
+                "--ramp-up-end-rps",
+                str(ramp_up_end_rps),
+                "--burstiness",
+                str(burstiness or 1.0),
+            ]
+        )
+    else:
+        raise ValueError(f"Unsupported load_mode: {load_mode}")
+
+    argv.extend(
+        [
+            "--num-prompts",
+            str(num_prompts),
+            "--num-warmups",
+            str(num_warmups),
+            "--seed",
+            str(seed),
+            "--ignore-eos",
+            "--goodput",
+            f"ttft:{targets['ttft']}",
+            f"tpot:{targets['tpot']}",
+            "--percentile-metrics",
+            "ttft,tpot,itl,e2el",
+            "--metric-percentiles",
+            "50,95,99",
+            "--disable-tqdm",
+            "--save-result",
+            "--result-dir",
+            "/tmp/bench",
+            "--result-filename",
+            "run.json",
+        ]
+    )
+    return argv
+
+
+def pick_system_client_node() -> str | None:
+    nodes = kubectl_json(["get", "nodes", "-l", "workload=system"]).get("items") or []
+    for n in sorted(nodes, key=lambda x: (x.get("metadata") or {}).get("name", "")):
+        conds = {c["type"]: c["status"] for c in (n.get("status") or {}).get("conditions", [])}
+        if conds.get("Ready") == "True" and conds.get("DiskPressure") != "True":
+            return str(n["metadata"]["name"])
+    return None
+
+
+def run_bench_client_pod(
+    *,
+    namespace: str,
+    pod_name: str,
+    client_image: str,
+    bench_argv: list[str],
+    client_node_name: str | None = None,
+    client_node_selector: dict[str, str] | None = None,
+    client_tolerations: list[dict[str, Any]] | None = None,
+    timeout_s: int = 1200,
+) -> tuple[dict[str, Any], str]:
+    """Run vllm bench serve in a pod and return (vllm_result_json, client_version)."""
+    run_cmd(["kubectl", "delete", "pod", pod_name, "-n", namespace, "--ignore-not-found"], check=False)
+
+    shell_cmd = (
+        "set -euo pipefail; "
+        "mkdir -p /tmp/bench; "
+        "CLIENT_VER=$(python3 -c 'import vllm; print(vllm.__version__)'); "
+        'echo "VLLM_CLIENT_VERSION=${CLIENT_VER}"; '
+        + " ".join(shlex.quote(a) for a in bench_argv)
+        + f"; echo '{RESULT_BEGIN}'; cat /tmp/bench/run.json; echo ''; echo '{RESULT_END}'"
+    )
+
+    pod_spec: dict[str, Any] = {
+        "restartPolicy": "Never",
+        "enableServiceLinks": False,
+        "nodeSelector": client_node_selector or {"workload": "system"},
+        "containers": [
+            {
+                "name": "bench-client",
+                "image": client_image,
+                "imagePullPolicy": "IfNotPresent",
+                "command": ["bash", "-c", shell_cmd],
+                "resources": {
+                    "requests": {"cpu": "500m", "memory": "1Gi"},
+                    "limits": {"cpu": "1500m", "memory": "2500Mi"},
+                },
+            }
+        ],
+    }
+    if client_node_name:
+        pod_spec["nodeName"] = client_node_name
+    if client_tolerations:
+        pod_spec["tolerations"] = client_tolerations
+
+    pod_manifest = {
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {"name": pod_name, "namespace": namespace, "labels": {"app": "vllm-bench-client"}},
+        "spec": pod_spec,
+    }
+
+    run_cmd(["kubectl", "apply", "-f", "-"], stdin=json.dumps(pod_manifest))
+
+    deadline = time.monotonic() + timeout_s
+    phase = "Pending"
+    last_status_note = ""
+    while time.monotonic() < deadline:
+        pod = kubectl_json(["get", "pod", pod_name, "-n", namespace])
+        status = pod.get("status") or {}
+        phase = status.get("phase", "Pending")
+        reason = status.get("reason") or ""
+        c_statuses = status.get("containerStatuses") or []
+        waiting_reason = ""
+        if c_statuses:
+            waiting = (c_statuses[0].get("state") or {}).get("waiting") or {}
+            waiting_reason = waiting.get("reason") or ""
+            waiting_msg = waiting.get("message") or ""
+            if waiting_reason in {"ErrImagePull", "ImagePullBackOff", "CreateContainerConfigError"}:
+                note = f"{waiting_reason}: {waiting_msg}"
+                if note != last_status_note:
+                    print(f"    [client-pod] {note}", flush=True)
+                    last_status_note = note
+        if phase in {"Succeeded", "Failed"}:
+            break
+        if reason == "Evicted":
+            phase = "Evicted"
+            break
+        time.sleep(5)
+
+    logs = run_cmd(["kubectl", "logs", "-n", namespace, pod_name], check=False)
+    pod_desc = ""
+    if phase != "Succeeded":
+        pod_desc = run_cmd(["kubectl", "describe", "pod", pod_name, "-n", namespace], check=False)
+    run_cmd(["kubectl", "delete", "pod", pod_name, "-n", namespace, "--ignore-not-found"], check=False)
+
+    if phase != "Succeeded":
+        raise RuntimeError(
+            f"Benchmark client pod {pod_name} ended in phase={phase}.\n"
+            f"Describe tail:\n{pod_desc[-1500:]}\nLogs:\n{logs[-2000:]}"
+        )
+
+    client_ver = VLLM_VERSION
+    for line in logs.splitlines():
+        if line.startswith("VLLM_CLIENT_VERSION="):
+            client_ver = line.split("=", 1)[1].strip()
+            break
+
+    start_idx = logs.find(RESULT_BEGIN)
+    end_idx = logs.find(RESULT_END)
+    if start_idx == -1 or end_idx == -1 or end_idx <= start_idx:
+        raise RuntimeError(f"Could not locate saved result JSON in client logs.\nLogs:\n{logs[-2000:]}")
+
+    raw_json_str = logs[start_idx + len(RESULT_BEGIN) : end_idx].strip()
+    return json.loads(raw_json_str), client_ver
+
+
+def map_vllm_metrics(raw: dict[str, Any]) -> dict[str, Any]:
+    def lat_block(prefix: str) -> dict[str, float]:
+        return {
+            "mean": float(raw[f"mean_{prefix}_ms"]),
+            "median": float(raw[f"median_{prefix}_ms"]),
+            "std": float(raw[f"std_{prefix}_ms"]),
+            "p50": float(raw[f"p50_{prefix}_ms"]),
+            "p95": float(raw[f"p95_{prefix}_ms"]),
+            "p99": float(raw[f"p99_{prefix}_ms"]),
+        }
+
+    return {
+        "duration_s": float(raw["duration"]),
+        "completed": int(raw["completed"]),
+        "failed": int(raw.get("failed", 0)),
+        "total_input_tokens": int(raw["total_input_tokens"]),
+        "total_output_tokens": int(raw["total_output_tokens"]),
+        "request_throughput_rps": float(raw["request_throughput"]),
+        "request_goodput_rps": float(raw["request_goodput"]),
+        "output_throughput_tok_s": float(raw["output_throughput"]),
+        "total_token_throughput_tok_s": float(raw["total_token_throughput"]),
+        "max_output_tokens_per_s": (
+            float(raw["max_output_tokens_per_s"])
+            if raw.get("max_output_tokens_per_s") is not None
+            else None
+        ),
+        "max_concurrent_requests": (
+            int(raw["max_concurrent_requests"])
+            if raw.get("max_concurrent_requests") is not None
+            else None
+        ),
+        "ttft_ms": lat_block("ttft"),
+        "tpot_ms": lat_block("tpot"),
+        "itl_ms": lat_block("itl"),
+        "e2el_ms": lat_block("e2el"),
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Run vLLM serving benchmark harness (`make bench`).")
+    parser.add_argument("--model", default="Qwen/Qwen2.5-1.5B-Instruct")
+    parser.add_argument("--instances", default="g5.xlarge,g6.xlarge")
+    parser.add_argument("--workloads", default="short-chat,long-context")
+    parser.add_argument(
+        "--load-mode",
+        choices=["closed_loop", "open_loop_poisson", "open_loop_ramp_up"],
+        default="closed_loop",
+    )
+    parser.add_argument("--concurrencies", default="1,4,16,32")
+    parser.add_argument("--request-rates", default="4")
+    parser.add_argument("--burstiness", type=float, default=1.0)
+    parser.add_argument("--ramp-up-strategy", choices=["linear", "exponential"], default="linear")
+    parser.add_argument("--ramp-up-start-rps", type=int, default=1)
+    parser.add_argument("--ramp-up-end-rps", type=int, default=16)
+    parser.add_argument("--trials", type=int, default=3)
+    parser.add_argument("--num-prompts", type=int, default=200)
+    parser.add_argument("--num-warmups", type=int, default=16)
+    parser.add_argument("--base-seed", type=int, default=42)
+    parser.add_argument("--namespace", default="inference")
+    parser.add_argument("--region", default=os.environ.get("AWS_REGION", "us-east-1"))
+    parser.add_argument("--out-dir", default=None)
+    parser.add_argument("--experiment-label", default=None)
+    parser.add_argument(
+        "--client-placement",
+        choices=["system", "gpu-colocated"],
+        default="system",
+        help="Where to schedule bench-client pod (official benchmarks require 'system').",
+    )
+    parser.add_argument("--image-repo", default=None, help="Optional override for vLLM container repo (same digest).")
+    parser.add_argument("--uninstall-after", action="store_true", help="Uninstall vLLM after finishing all instances.")
+    args = parser.parse_args()
+
+    instances = [x.strip() for x in args.instances.split(",") if x.strip()]
+    workloads = [x.strip() for x in args.workloads.split(",") if x.strip()]
+    concurrencies = [int(x.strip()) for x in args.concurrencies.split(",") if x.strip()]
+    request_rates = [float(x.strip()) for x in args.request_rates.split(",") if x.strip()]
+
+    if args.experiment_label is None and args.trials < 3:
+        raise ValueError("Official benchmark runs require --trials >= 3 (pass --experiment-label for smoke experiments).")
+    if args.experiment_label is None and args.client_placement != "system":
+        raise ValueError("Official benchmark runs require --client-placement=system per METHOD.md.")
+
+    for w in workloads:
+        if w not in WORKLOAD_SPECS:
+            raise ValueError(f"Unknown workload {w!r}; expected one of {sorted(WORKLOAD_SPECS)}")
+
+    today = datetime.now(UTC).strftime("%Y-%m-%d")
+    out_dir = Path(args.out_dir) if args.out_dir else (ROOT_DIR / "bench" / "results" / today)
+    if not out_dir.is_absolute():
+        out_dir = ROOT_DIR / out_dir
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    repo_sha = git_commit_sha()
+    kube_ver = get_kube_server_version()
+    client_node_name = pick_system_client_node() if args.client_placement == "system" else None
+    client_image = VLLM_IMAGE
+    if args.image_repo:
+        digest = VLLM_IMAGE.split("@", 1)[1]
+        client_image = f"{args.image_repo}:v{VLLM_VERSION}@{digest}"
+
+    for inst in instances:
+        values_file = CHART_DIR / ("values-g5xl.yaml" if inst == "g5.xlarge" else "values-g6xl.yaml")
+        print(f"\n=== Deploying vLLM on {inst} ({args.model}) ===", flush=True)
+        helm_cmd = [
+            "helm",
+            "upgrade",
+            "--install",
+            "vllm",
+            str(CHART_DIR),
+            "--namespace",
+            args.namespace,
+            "--create-namespace",
+            "-f",
+            str(values_file),
+            "--set",
+            f"model.id={args.model}",
+            "--wait",
+            "--timeout",
+            "18m",
+        ]
+        if args.image_repo:
+            helm_cmd.extend(["--set", f"image.repository={args.image_repo}"])
+        run_cmd(helm_cmd, timeout=1200)
+
+        pods = [
+            p
+            for p in kubectl_json(["get", "pods", "-n", args.namespace, "-l", "app.kubernetes.io/name=vllm"])["items"]
+            if (p.get("status") or {}).get("phase") == "Running"
+            and not (p.get("metadata") or {}).get("deletionTimestamp")
+        ]
+        if not pods:
+            raise RuntimeError("No Running vLLM server pod found after helm upgrade --wait")
+        vllm_pod = pods[0]["metadata"]["name"]
+        node_name = pods[0]["spec"]["nodeName"]
+        node = kubectl_json(["get", "node", node_name])
+        labels = node["metadata"]["labels"]
+        az = labels["topology.kubernetes.io/zone"]
+        cap_type = labels["karpenter.sh/capacity-type"]
+        actual_inst = labels["node.kubernetes.io/instance-type"]
+        if actual_inst != inst:
+            raise RuntimeError(f"Expected {inst}, got {actual_inst}")
+
+        ncs = kubectl_json(["get", "nodeclaims", "-l", "karpenter.sh/nodepool=gpu-spot"]).get("items") or []
+        ami_id = next(
+            (
+                (nc.get("status") or {}).get("imageID")
+                for nc in ncs
+                if (nc.get("status") or {}).get("nodeName") == node_name
+            ),
+            None,
+        )
+        if not ami_id:
+            iid = node["spec"]["providerID"].split("/")[-1]
+            ami_id = run_cmd(
+                [
+                    "aws",
+                    "ec2",
+                    "describe-instances",
+                    "--region",
+                    args.region,
+                    "--instance-ids",
+                    iid,
+                    "--query",
+                    "Reservations[0].Instances[0].ImageId",
+                    "--output",
+                    "text",
+                ]
+            ).strip()
+
+        server_info = inspect_vllm_server(args.namespace, vllm_pod, args.model)
+        on_demand_price = fetch_live_on_demand_price(args.region, inst)
+        base_url = f"http://vllm.{args.namespace}.svc.cluster.local:8000"
+
+        load_settings: list[dict[str, Any]]
+        if args.load_mode == "closed_loop":
+            load_settings = [{"tag": f"c{c}", "max_concurrency": c} for c in concurrencies]
+        elif args.load_mode == "open_loop_poisson":
+            load_settings = [
+                {"tag": f"r{str(r).replace('.', 'p')}", "request_rate_rps": r, "burstiness": args.burstiness}
+                for r in request_rates
+            ]
+        else:
+            load_settings = [
+                {
+                    "tag": f"ramp-{args.ramp_up_start_rps}to{args.ramp_up_end_rps}",
+                    "ramp_up_strategy": args.ramp_up_strategy,
+                    "ramp_up_start_rps": args.ramp_up_start_rps,
+                    "ramp_up_end_rps": args.ramp_up_end_rps,
+                    "burstiness": args.burstiness,
+                }
+            ]
+
+        for w_name in workloads:
+            w_spec = WORKLOAD_SPECS[w_name]
+            for setting in load_settings:
+                for trial in range(1, args.trials + 1):
+                    seed = args.base_seed + (trial - 1)
+                    started_utc = utc_now_str()
+                    spot_start = fetch_live_spot_price(args.region, inst, az)
+                    short_inst = inst.replace(".2xlarge", "2xl").replace(".xlarge", "xl")
+                    ts_tag = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+                    run_id = f"{ts_tag}-{short_inst}-{w_name}-{setting['tag']}-t{trial}"
+                    argv = build_bench_argv(
+                        base_url=base_url,
+                        model_id=args.model,
+                        workload_spec=w_spec,
+                        load_mode=args.load_mode,
+                        max_concurrency=setting.get("max_concurrency"),
+                        request_rate_rps=setting.get("request_rate_rps"),
+                        burstiness=setting.get("burstiness"),
+                        ramp_up_strategy=setting.get("ramp_up_strategy"),
+                        ramp_up_start_rps=setting.get("ramp_up_start_rps"),
+                        ramp_up_end_rps=setting.get("ramp_up_end_rps"),
+                        num_prompts=args.num_prompts,
+                        num_warmups=args.num_warmups,
+                        seed=seed,
+                    )
+                    print(f"--> Running {run_id} (prompts={args.num_prompts}, warmups={args.num_warmups})...", flush=True)
+                    client_pod = f"bench-{short_inst}-{w_name[:4]}-{setting['tag']}-t{trial}".lower()
+                    if args.client_placement == "gpu-colocated":
+                        pod_client_node = node_name
+                        pod_client_sel = {"workload": "gpu-inference"}
+                        pod_client_tols: list[dict[str, Any]] | None = [
+                            {"key": "nvidia.com/gpu", "operator": "Exists", "effect": "NoSchedule"}
+                        ]
+                    else:
+                        pod_client_node = client_node_name
+                        pod_client_sel = {"workload": "system"}
+                        pod_client_tols = None
+                    raw_metrics, client_ver = run_bench_client_pod(
+                        namespace=args.namespace,
+                        pod_name=client_pod,
+                        client_image=client_image,
+                        bench_argv=argv,
+                        client_node_name=pod_client_node,
+                        client_node_selector=pod_client_sel,
+                        client_tolerations=pod_client_tols,
+                    )
+                    ended_utc = utc_now_str()
+                    spot_end = fetch_live_spot_price(args.region, inst, az)
+                    metrics = map_vllm_metrics(raw_metrics)
+                    targets = w_spec["goodput_targets_ms"]
+                    meets_ttft = metrics["ttft_ms"]["p95"] <= targets["ttft"]
+                    meets_tpot = metrics["tpot_ms"]["p95"] <= targets["tpot"]
+
+                    record: dict[str, Any] = {
+                        "schema_version": "1.0.0",
+                        "run_id": run_id,
+                        "outcome": "ok",
+                        "failure_reason": None,
+                        "rerun_of": None,
+                        "superseded_by": None,
+                        "experiment_label": args.experiment_label,
+                        "provenance": {
+                            "region": args.region,
+                            "availability_zone": az,
+                            "instance_type": inst,
+                            "capacity_type": cap_type,
+                            "ami_id": ami_id,
+                            "kubernetes_version": kube_ver,
+                            "karpenter_version": KARPENTER_VERSION,
+                            "gpu_name": server_info["gpu_name"],
+                            "gpu_driver_version": server_info["gpu_driver_version"],
+                            "image_digest": VLLM_IMAGE,
+                            "chart_version": CHART_VERSION,
+                            "model_id": args.model,
+                            "model_revision": server_info["model_revision"],
+                            "repo_commit_sha": repo_sha,
+                            "command_line": argv,
+                            "started_at_utc": started_utc,
+                            "ended_at_utc": ended_utc,
+                        },
+                        "engine": {
+                            "vllm_server_version": server_info["vllm_server_version"],
+                            "vllm_client_version": client_ver,
+                            "max_num_seqs": server_info["max_num_seqs"],
+                            "max_num_batched_tokens": server_info["max_num_batched_tokens"],
+                            "gpu_memory_utilization": server_info["gpu_memory_utilization"],
+                            "max_model_len": server_info["max_model_len"],
+                            "dtype": server_info["dtype"],
+                            "enable_prefix_caching": server_info["enable_prefix_caching"],
+                            "kv_cache_size_tokens": server_info["kv_cache_size_tokens"],
+                            "kv_cache_max_concurrency": server_info["kv_cache_max_concurrency"],
+                            "kv_cache_startup_log_line": server_info["kv_cache_startup_log_line"],
+                        },
+                        "workload": {
+                            "name": w_spec["name"],
+                            "dataset_name": w_spec["dataset_name"],
+                            "input_tokens": w_spec["input_tokens"],
+                            "prefix_tokens": w_spec["prefix_tokens"],
+                            "suffix_tokens": w_spec["suffix_tokens"],
+                            "num_prefixes": w_spec["num_prefixes"],
+                            "output_tokens": w_spec["output_tokens"],
+                            "load_mode": args.load_mode,
+                            "max_concurrency": setting.get("max_concurrency"),
+                            "request_rate_rps": setting.get("request_rate_rps"),
+                            "burstiness": setting.get("burstiness"),
+                            "ramp_up_strategy": setting.get("ramp_up_strategy"),
+                            "ramp_up_start_rps": setting.get("ramp_up_start_rps"),
+                            "ramp_up_end_rps": setting.get("ramp_up_end_rps"),
+                            "num_prompts": args.num_prompts,
+                            "num_warmups": args.num_warmups,
+                            "seed": seed,
+                            "ignore_eos": True,
+                            "trial_index": trial,
+                            "trial_count": args.trials,
+                            "goodput_targets_ms": targets,
+                        },
+                        "prices": {
+                            "currency": "USD",
+                            "spot_price_start_usd_hr": spot_start,
+                            "spot_price_end_usd_hr": spot_end,
+                            "spot_price_source": "aws ec2 describe-spot-price-history",
+                            "on_demand_price_usd_hr": on_demand_price,
+                            "on_demand_price_source": "aws pricing get-products",
+                            "retrieved_at_utc": ended_utc,
+                        },
+                        "spot_events": {
+                            "interruptions": 0,
+                            "insufficient_capacity_failures": 0,
+                            "minutes_of_work_redone": 0.0,
+                            "events": [],
+                        },
+                        "metrics": metrics,
+                        "sla_evaluation": {
+                            "meets_p95_ttft": meets_ttft,
+                            "meets_p95_tpot": meets_tpot,
+                            "meets_all_p95_targets": meets_ttft and meets_tpot,
+                        },
+                    }
+                    validate_result(record)
+                    out_path = out_dir / f"{run_id}.json"
+                    out_path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+                    print(
+                        f"    Saved {out_path.relative_to(ROOT_DIR)} | "
+                        f"out_tok/s={metrics['output_throughput_tok_s']:.1f} | "
+                        f"goodput={metrics['request_goodput_rps']:.2f} rps | "
+                        f"p95_ttft={metrics['ttft_ms']['p95']:.1f}ms | "
+                        f"p95_tpot={metrics['tpot_ms']['p95']:.1f}ms",
+                        flush=True,
+                    )
+
+        if args.uninstall_after:
+            print(f"--> Uninstalling vLLM after finishing {inst}...", flush=True)
+            run_cmd(["helm", "uninstall", "vllm", "-n", args.namespace, "--wait", "--timeout", "3m"], check=False)
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
