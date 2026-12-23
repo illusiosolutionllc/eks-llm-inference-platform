@@ -2,6 +2,12 @@
 
 All notable changes are recorded as three dated lines per task: what changed, what was measured, and what is next.
 
+## 2026-12-23 — Milestone 2.3: Repository published publicly on GitHub
+
+- **Changed:** Published `illusiosolutionllc/eks-llm-inference-platform` as a public Apache-2.0 repository with locked `bench/METHOD.md`, cold-start baseline (`bench/cold-start.md`), labeled pre-Benchmark-#0 experiments, Dependabot alerts, GitHub secret scanning with push protection, and `main` branch protection requiring `Platform CI`.
+- **Measured:** Initial live GitHub Actions `Platform CI` run (`Terraform, Helm, kubeconform, Python, Shell, Secrets`) passed in `30 s` on `main`; rendered README verified `0` broken relative links and `Apache-2.0` SPDX detection; AWS runtime spend remains `$0/hr`.
+- **Next:** Implement the slim CPU-only benchmark client container (`python:3.12-slim` off-GPU on `system` nodes) and execute Benchmark #0 (`Qwen/Qwen2.5-1.5B-Instruct` on `g5.2xlarge` and `g6.2xlarge`) on Dec 26.
+
 ## 2026-12-23 — Pre-public release readiness: locked `METHOD.md`, `LICENSE`, `README.md`, and audit
 
 - **Changed:** Locked `bench/METHOD.md` ahead of Benchmark #0 (`g5.2xlarge`/`g6.2xlarge` Spot-first with On-Demand fallback, unique prompts + clean vLLM engine restart between cases, slim off-GPU client on `system` nodes, pinned versions including `al2023@v20261216`, MLPerf p95 targets, headline metric, and rerun commands), added `values-g5-2xl.yaml` / `values-g6-2xl.yaml` and updated `nodepool-gpu-spot.yaml`, `result.schema.json`, `cold-start.schema.json`, `run_bench.py`, `Makefile`, and `validate-manifests.sh`; added Apache-2.0 `LICENSE`, in-progress `README.md`, `*.bundle` to `.gitignore`, and explicit experiment-only `README.md` banners in `bench/results/harness-test/`, `cold-start-experiments/`, and `spot-and-idle-experiments/`.
