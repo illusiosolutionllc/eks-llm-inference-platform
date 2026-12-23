@@ -84,8 +84,8 @@
         },
         "instance_type": {
           "type": "string",
-          "enum": ["g5.xlarge", "g6.xlarge"],
-          "description": "EC2 GPU instance type (4 vCPUs each; fits within 8-vCPU spot quota)."
+          "enum": ["g5.2xlarge", "g6.2xlarge", "g5.xlarge", "g6.xlarge"],
+          "description": "EC2 GPU instance type (1x 24 GiB GPU; 4 or 8 vCPUs, fits within 8-vCPU NodePool limit)."
         },
         "capacity_type": {
           "type": "string",
@@ -120,7 +120,17 @@
         "image_digest": {
           "type": "string",
           "pattern": "^[^\\s]+@sha256:[0-9a-f]{64}$",
-          "description": "Full digest-pinned vLLM container image reference."
+          "description": "Full digest-pinned vLLM server container image reference."
+        },
+        "client_image_digest": {
+          "type": ["string", "null"],
+          "pattern": "^[^\\s]+@sha256:[0-9a-f]{64}$",
+          "description": "Digest-pinned slim benchmark client container image reference running off the GPU node."
+        },
+        "client_placement": {
+          "type": ["string", "null"],
+          "enum": ["system", "gpu-colocated", null],
+          "description": "Where the benchmark client pod ran ('system' required for official benchmarks; 'gpu-colocated' allowed only for labeled experiments)."
         },
         "chart_version": {
           "type": "string",
@@ -217,6 +227,10 @@
         "enable_prefix_caching": {
           "type": "boolean",
           "description": "Whether automatic prefix caching is enabled on the vLLM server."
+        },
+        "engine_restarted_before_case": {
+          "type": ["boolean", "null"],
+          "description": "Whether the vLLM engine pod was cleanly restarted before this (workload, load_setting) case to clear KV/prefix caches and counters."
         },
         "kv_cache_size_tokens": {
           "type": ["integer", "null"],

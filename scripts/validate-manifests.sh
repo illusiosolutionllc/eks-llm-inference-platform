@@ -82,9 +82,15 @@ kubeconform -strict -summary \
   -schema-location default \
   "$TMP_DIR/nvidia-dp-rendered.yaml"
 
-echo "--> Linting & validating local vLLM Helm chart (default + 2 models x 2 instance types)..."
+echo "--> Linting & validating local vLLM Helm chart (default + 2 models x 4 instance profiles)..."
 helm lint --strict "$ROOT_DIR/platform/charts/vllm"
 helm template vllm "$ROOT_DIR/platform/charts/vllm" --namespace inference > "$TMP_DIR/vllm-default.yaml"
+helm template vllm "$ROOT_DIR/platform/charts/vllm" --namespace inference \
+  -f "$ROOT_DIR/platform/charts/vllm/values-g5-2xl.yaml" \
+  --set model.id=Qwen/Qwen2.5-1.5B-Instruct > "$TMP_DIR/vllm-g5-2xl-1.5b.yaml"
+helm template vllm "$ROOT_DIR/platform/charts/vllm" --namespace inference \
+  -f "$ROOT_DIR/platform/charts/vllm/values-g6-2xl.yaml" \
+  --set model.id=Qwen/Qwen2.5-1.5B-Instruct > "$TMP_DIR/vllm-g6-2xl-1.5b.yaml"
 helm template vllm "$ROOT_DIR/platform/charts/vllm" --namespace inference \
   -f "$ROOT_DIR/platform/charts/vllm/values-g5xl.yaml" \
   --set model.id=Qwen/Qwen2.5-1.5B-Instruct > "$TMP_DIR/vllm-g5xl-1.5b.yaml"
@@ -100,6 +106,8 @@ helm template vllm "$ROOT_DIR/platform/charts/vllm" --namespace inference \
 kubeconform -strict -summary \
   -schema-location default \
   "$TMP_DIR/vllm-default.yaml" \
+  "$TMP_DIR/vllm-g5-2xl-1.5b.yaml" \
+  "$TMP_DIR/vllm-g6-2xl-1.5b.yaml" \
   "$TMP_DIR/vllm-g5xl-1.5b.yaml" \
   "$TMP_DIR/vllm-g5xl-3b.yaml" \
   "$TMP_DIR/vllm-g6xl-1.5b.yaml" \
@@ -128,9 +136,12 @@ assert cap.get("operator") == "In" and "spot" in allowed_caps and allowed_caps <
     f"GPU NodePool must include spot and only allow spot/on-demand fallback, got: {cap}"
 )
 inst = reqs.get("node.kubernetes.io/instance-type", {})
-assert inst.get("operator") == "In" and set(inst.get("values", [])) <= {"g5.xlarge", "g6.xlarge"}, (
-    f"GPU NodePool instance types must be subset of g5.xlarge/g6.xlarge, got: {inst}"
-)
+assert inst.get("operator") == "In" and set(inst.get("values", [])) <= {
+    "g5.2xlarge",
+    "g6.2xlarge",
+    "g5.xlarge",
+    "g6.xlarge",
+}, f"GPU NodePool instance types must be subset of g5/g6 xlarge or 2xlarge, got: {inst}"
 cpu_limit = int(str(np["spec"]["limits"]["cpu"]))
 assert cpu_limit <= 8, f"GPU NodePool limits.cpu must be <= 8, got: {cpu_limit}"
 

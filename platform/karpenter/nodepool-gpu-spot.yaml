@@ -25,10 +25,14 @@ spec:
           values:
             - spot
             - on-demand
-        # Both g5.xlarge (A10G, 24 GB) and g6.xlarge (L4, 24 GB) have 4 vCPUs.
+        # Primary benchmark instances are g5.2xlarge (1x A10G, 24 GiB, 8 vCPUs) and
+        # g6.2xlarge (1x L4, 24 GiB, 8 vCPUs) for strong us-east-1 Spot availability;
+        # g5.xlarge and g6.xlarge remain permitted for reproducing the Dec 21 cold-start baseline.
         - key: node.kubernetes.io/instance-type
           operator: In
           values:
+            - g5.2xlarge
+            - g6.2xlarge
             - g5.xlarge
             - g6.xlarge
         - key: kubernetes.io/arch

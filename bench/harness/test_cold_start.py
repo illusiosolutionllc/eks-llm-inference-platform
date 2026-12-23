@@ -274,3 +274,23 @@ def test_render_cold_start_markdown():
     assert '"before" baseline' in md
     assert "469.0s (469.0–469.0s)" in md
     assert "145.0 ms (145.0–145.0 ms)" in md
+
+
+def test_committed_cold_start_baseline_and_ecr_experiments_validate():
+    import json
+
+    results_root = Path(__file__).resolve().parents[1] / "results"
+    baseline_files = sorted((results_root / "cold-start" / "2026-12-21").glob("*.json"))
+    assert len(baseline_files) == 6
+    for p in baseline_files:
+        payload = json.loads(p.read_text(encoding="utf-8"))
+        validate_cold_start_result(payload)
+        assert payload.get("experiment_label") is None
+
+    ecr_files = sorted((results_root / "cold-start-experiments" / "ecr-mirror").glob("*.json"))
+    assert len(ecr_files) == 3
+    for p in ecr_files:
+        payload = json.loads(p.read_text(encoding="utf-8"))
+        validate_cold_start_result(payload)
+        label = payload.get("experiment_label") or ""
+        assert "experiment" in label.lower(), f"{p.name} must be labeled as an experiment"

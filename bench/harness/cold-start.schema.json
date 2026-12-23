@@ -69,7 +69,7 @@
       "properties": {
         "region": { "type": "string", "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$" },
         "availability_zone": { "type": ["string", "null"], "pattern": "^[a-z]{2}-[a-z]+-[0-9]+[a-z]$" },
-        "instance_type": { "type": "string", "enum": ["g5.xlarge", "g6.xlarge"] },
+        "instance_type": { "type": "string", "enum": ["g5.2xlarge", "g6.2xlarge", "g5.xlarge", "g6.xlarge"] },
         "capacity_type": { "type": ["string", "null"], "enum": ["spot", "on-demand", null] },
         "ami_id": { "type": ["string", "null"], "pattern": "^ami-[0-9a-f]{8,17}$" },
         "kubernetes_version": { "type": "string", "minLength": 1 },

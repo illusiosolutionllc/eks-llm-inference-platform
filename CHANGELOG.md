@@ -2,6 +2,12 @@
 
 All notable changes are recorded as three dated lines per task: what changed, what was measured, and what is next.
 
+## 2026-12-23 — Pre-public release readiness: locked `METHOD.md`, `LICENSE`, `README.md`, and audit
+
+- **Changed:** Locked `bench/METHOD.md` ahead of Benchmark #0 (`g5.2xlarge`/`g6.2xlarge` Spot-first with On-Demand fallback, unique prompts + clean vLLM engine restart between cases, slim off-GPU client on `system` nodes, pinned versions including `al2023@v20261216`, MLPerf p95 targets, headline metric, and rerun commands), added `values-g5-2xl.yaml` / `values-g6-2xl.yaml` and updated `nodepool-gpu-spot.yaml`, `result.schema.json`, `cold-start.schema.json`, `run_bench.py`, `Makefile`, and `validate-manifests.sh`; added Apache-2.0 `LICENSE`, in-progress `README.md`, `*.bundle` to `.gitignore`, and explicit experiment-only `README.md` banners in `bench/results/harness-test/`, `cold-start-experiments/`, and `spot-and-idle-experiments/`.
+- **Measured:** Full-history secret/account-ID audit (`git log -p --all` grep + exact AWS account ID check) returned `0` real account IDs, ECR registry hosts, EKS endpoints, or HF tokens; `git ls-files` verified zero state/secret/bundle files tracked; `make lint` passed all Terraform, TFLint, `kubeconform`, policy invariant, `ruff`, `pytest`, `shellcheck`, and `gitleaks` checks.
+- **Next:** Push to GitHub once Bijay approves, implement the slim CPU-only benchmark client container, and run Benchmark #0 (`Qwen/Qwen2.5-1.5B-Instruct` on `g5.2xlarge` and `g6.2xlarge`).
+
 ## 2026-12-22 — Harness (`make bench`) & live pre-Benchmark-#0 experiments (not benchmarks)
 
 - **Changed:** Built `make bench` (`bench/harness/run_bench.py`) supporting `128/128`, `2048/256`, and `shared-prefix` workloads, closed-loop & open-loop modes, live AWS Spot/On-Demand prices, and `result.schema.json` validation; added `experiment_label` to result & cold-start schemas and runtime `--image-repo`/`--out-dir`/`--no-report` flags to `cold_start.py` (leaving `bench/cold-start.md` untouched).

@@ -29,6 +29,7 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
-# OS / Editor
+# OS / Editor / Backups
 .DS_Store
 *.swp
+*.bundle

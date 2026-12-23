@@ -1,0 +1,24 @@
+# Instance-specific overrides for g5.2xlarge (1x NVIDIA A10G, 24 GiB VRAM, 8 vCPUs, 32 GiB RAM)
+
+nodeSelector:
+  workload: gpu-inference
+  node.kubernetes.io/instance-type: g5.2xlarge
+
+engine:
+  dtype: "bfloat16"
+  maxModelLen: 4096
+  gpuMemoryUtilization: 0.9
+  maxNumSeqs: 256
+  maxNumBatchedTokens: 8192
+  enablePrefixCaching: true
+
+# Observed g5.2xlarge allocatable on EKS AL2023: ~7910m CPU, ~29317Mi RAM, 1 GPU.
+resources:
+  requests:
+    cpu: "4"
+    memory: "16Gi"
+    nvidia.com/gpu: "1"
+  limits:
+    cpu: "7"
+    memory: "24Gi"
+    nvidia.com/gpu: "1"

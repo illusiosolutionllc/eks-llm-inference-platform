@@ -255,3 +255,30 @@ def test_experiment_label_allows_single_trial_but_official_requires_three():
     official["workload"]["trial_count"] = 1
     with pytest.raises(ValidationError):
         validate_result(official)
+
+
+def test_valid_2xlarge_spot_and_slim_client_fields():
+    r = _sample_ok_result()
+    r["provenance"]["instance_type"] = "g5.2xlarge"
+    r["provenance"]["client_image_digest"] = (
+        "python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14"
+    )
+    r["provenance"]["client_placement"] = "system"
+    r["engine"]["engine_restarted_before_case"] = True
+    validate_result(r)
+
+    r["provenance"]["instance_type"] = "g6.2xlarge"
+    validate_result(r)
+
+
+def test_committed_harness_experiment_files_validate_and_are_labeled():
+    import json
+
+    harness_dir = Path(__file__).resolve().parents[1] / "results" / "harness-test"
+    files = sorted(harness_dir.glob("*.json"))
+    assert files, "Expected harness-test experiment JSON files"
+    for p in files:
+        payload = json.loads(p.read_text(encoding="utf-8"))
+        validate_result(payload)
+        label = payload.get("experiment_label") or ""
+        assert "experiment" in label.lower(), f"{p.name} must be labeled as an experiment"
