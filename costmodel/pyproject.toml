@@ -1,0 +1,21 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "costmodel"
+version = "0.1.0"
+description = "Unit economics calculator for self-hosted EKS GPU LLM inference vs. API models (GPU-only and fully loaded at 100%, 50%, and 20% utilisation)."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+costmodel = "costmodel.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/costmodel"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

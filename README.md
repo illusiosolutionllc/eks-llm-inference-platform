@@ -14,6 +14,7 @@ Reproducible, self-hosted LLM inference platform on Amazon EKS with Karpenter Sp
 - **Cold-Start Baseline:** [`bench/cold-start.md`](bench/cold-start.md) (measured `fresh-node` and `warm-node` baselines on `g5.xlarge`; raw JSON under `bench/results/cold-start/2026-12-21/`).
 - **Published Claims Ledger:** [`bench/claims.yaml`](bench/claims.yaml) (empty until Benchmark #0 is tagged).
 - **vLLM Helm Chart:** [`platform/charts/vllm/README.md`](platform/charts/vllm/README.md) (digest-pinned `vllm/vllm-openai:v0.35.0`).
+- **Unit Economics (`costmodel/`):** [`costmodel/README.md`](costmodel/README.md), CLI `costmodel calc`, spreadsheet template [`costmodel/templates/inputs-template.csv`](costmodel/templates/inputs-template.csv), and 3-feature `DEMO` example [`costmodel/examples/demo-features-example.md`](costmodel/examples/demo-features-example.md).
 - **Changelog:** [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Baselines vs. Experiments
@@ -33,8 +34,9 @@ bench/
   METHOD.md            # Locked benchmark methodology
   cold-start.md        # Cold-start baseline measurements
   claims.yaml          # Claims-to-raw-file ledger
-  harness/             # Result & cold-start schemas, validators, unit tests, make bench / cold-start drivers
+  harness/             # Slim off-GPU client, make bench / cold-start drivers, schemas, unit tests
   results/             # Immutable raw JSON outputs (baseline + labeled experiment subdirectories)
+costmodel/             # Self-hosted GPU vs. API unit economics package, CLI calculator, CSV template, tests
 scripts/               # Approval-gated up.sh / down.sh, zero-output leftovers.sh, validate-manifests.sh
 docs/runs/             # Chronological bring-up and verification logs
 ```

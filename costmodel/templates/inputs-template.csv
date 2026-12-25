@@ -1,0 +1,4 @@
+feature_name,data_label,monthly_requests,input_tokens_per_request,output_tokens_per_request,revenue_per_request_usd,gpu_instance_type,gpu_purchase_type,gpu_hourly_usd,eks_control_plane_usd_hr,system_nodes_usd_hr,nat_gateway_usd_hr,ebs_usd_hr,data_transfer_usd_hr,goodput_rps,goodput_output_tok_s,api_model_name,api_input_usd_per_1m_tokens,api_output_usd_per_1m_tokens,api_cache_hit_rate,api_cached_input_usd_per_1m_tokens
+support-reply,DEMO,1500000,1280,128,0.00050,g5.2xlarge,spot,0.8356,0.1000,0.0832,0.0450,0.0150,0.0100,12.0,1536.0,comparable-small-api-demo,0.15,0.60,0.50,0.075
+summarise,DEMO,400000,2048,256,0.00080,g5.2xlarge,spot,0.8356,0.1000,0.0832,0.0450,0.0150,0.0100,4.5,1152.0,comparable-small-api-demo,0.15,0.60,0.00,
+classify,DEMO,3000000,256,16,0.00003,g5.2xlarge,spot,0.8356,0.1000,0.0832,0.0450,0.0150,0.0100,25.0,400.0,comparable-small-api-demo,0.15,0.60,0.00,

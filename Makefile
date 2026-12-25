@@ -38,9 +38,10 @@ lint: ## Run Terraform fmt/validate/tflint, kubeconform + policy checks, and git
 	tflint --chdir=$(TF_DIR)
 	@echo "==> Kubernetes & Karpenter manifest validation"
 	./scripts/validate-manifests.sh
-	@echo "==> Benchmark schema tests & Python lint"
+	@echo "==> Benchmark schema, slim client & costmodel tests + Python lint"
 	uv run --no-project --with jsonschema --with rfc3339-validator --with pytest --with pyyaml --with ruff \
-		bash -c 'ruff check bench/harness && pytest -q bench/harness/test_result_schema.py bench/harness/test_cold_start.py && python -c "import yaml; yaml.safe_load(open(\"bench/claims.yaml\"))"'
+		bash -c 'ruff check bench/harness costmodel && pytest -q bench/harness/ && python -c "import yaml; yaml.safe_load(open(\"bench/claims.yaml\"))"'
+	uv run --project costmodel --with pytest pytest -q costmodel/tests
 	@echo "==> Shell script lint (shellcheck)"
 	shellcheck scripts/*.sh
 	@echo "==> Secret scan (gitleaks)"

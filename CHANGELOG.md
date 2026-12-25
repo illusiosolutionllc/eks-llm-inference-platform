@@ -2,6 +2,12 @@
 
 All notable changes are recorded as three dated lines per task: what changed, what was measured, and what is next.
 
+## 2026-12-25 — Milestones 2.4–2.5 & slim off-GPU client: `costmodel/` calculator and pre-Benchmark-#0 harness
+
+- **Changed:** Built zero-dependency slim off-GPU benchmark client (`bench/harness/slim_bench_client.py`, wired as the default `python:3.12-slim` digest-pinned off-GPU client in `bench/harness/run_bench.py` via temporary ConfigMap) with mock-SSE integration tests (`bench/harness/test_slim_bench_client.py`); built `costmodel/` Python package (`model.py`, `cli.py`, `costmodel calc inputs.csv`, `uv.lock`, `templates/inputs-template.csv`, `examples/demo-features-example.md` for three `DEMO` features, and `tests/test_costmodel.py`), wired `costmodel` into `make lint`, and drafted `SPEC.md` in the local private `ai-spend-checks` repo.
+- **Measured:** Offline verification only (`$0/hr` AWS spend): `24` `bench/harness/` pytest tests passed (including closed-loop `random`, `prefix_repetition`, open-loop Poisson, warmup `cache_salt` isolation, `--goodput` rejection, and `result.schema.json` validation), `6` `costmodel` pytest tests passed (covering exact formulas, zero/low utilisation, negative-margin feature, API break-even, CSV/JSON/Markdown CLI), and full `make lint` passed with zero secrets.
+- **Next:** Run Milestone 2.6 Benchmark #0 on Dec 26 (`make up` → `make bench` on `g5.2xlarge` and `g6.2xlarge` Spot-first for `Qwen/Qwen2.5-1.5B-Instruct` → `make down && make leftovers`), commit raw JSONs + `MANIFEST.sha256` + `bench/claims.yaml`, and tag `v0`.
+
 ## 2026-12-23 — Milestone 2.3: Repository published publicly on GitHub
 
 - **Changed:** Published `illusiosolutionllc/eks-llm-inference-platform` as a public Apache-2.0 repository with locked `bench/METHOD.md`, cold-start baseline (`bench/cold-start.md`), labeled pre-Benchmark-#0 experiments, Dependabot alerts, GitHub secret scanning with push protection, and `main` branch protection requiring `Platform CI`.
