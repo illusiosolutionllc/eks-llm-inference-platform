@@ -31,6 +31,12 @@ VLLM_IMAGE = (
     "vllm/vllm-openai:v0.35.0@"
     "sha256:626d4b152473e627bf5e90e91e4e37a654e9e3701c27926e89acec55a6cc3c56"
 )
+SLIM_CLIENT_IMAGE = (
+    "python:3.12-slim@"
+    "sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14"
+)
+SLIM_CLIENT_SCRIPT_PATH = Path(__file__).with_name("slim_bench_client.py")
+SLIM_CLIENT_CM_NAME = "bench-slim-client-script"
 VLLM_VERSION = "0.35.0"
 CHART_VERSION = "0.1.0"
 KARPENTER_VERSION = "1.15.4"
@@ -258,12 +264,12 @@ def build_bench_argv(
     num_prompts: int,
     num_warmups: int,
     seed: int,
+    use_slim_client: bool = True,
 ) -> list[str]:
     targets = workload_spec["goodput_targets_ms"]
+    prefix = ["python3", "/bench/slim_bench_client.py"] if use_slim_client else ["vllm", "bench", "serve"]
     argv = [
-        "vllm",
-        "bench",
-        "serve",
+        *prefix,
         "--backend",
         "openai",
         "--base-url",
@@ -361,46 +367,80 @@ def pick_system_client_node() -> str | None:
     return None
 
 
+def sync_slim_client_configmap(namespace: str) -> None:
+    cm = {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"name": SLIM_CLIENT_CM_NAME, "namespace": namespace},
+        "data": {"slim_bench_client.py": SLIM_CLIENT_SCRIPT_PATH.read_text(encoding="utf-8")},
+    }
+    run_cmd(["kubectl", "apply", "-f", "-"], stdin=json.dumps(cm))
+
+
+def delete_slim_client_configmap(namespace: str) -> None:
+    run_cmd(
+        ["kubectl", "delete", "configmap", SLIM_CLIENT_CM_NAME, "-n", namespace, "--ignore-not-found"],
+        check=False,
+    )
+
+
 def run_bench_client_pod(
     *,
     namespace: str,
     pod_name: str,
     client_image: str,
     bench_argv: list[str],
+    use_slim_client: bool = True,
     client_node_name: str | None = None,
     client_node_selector: dict[str, str] | None = None,
     client_tolerations: list[dict[str, Any]] | None = None,
     timeout_s: int = 1200,
 ) -> tuple[dict[str, Any], str]:
-    """Run vllm bench serve in a pod and return (vllm_result_json, client_version)."""
+    """Run serving benchmark client pod and return (result_json, client_version)."""
     run_cmd(["kubectl", "delete", "pod", pod_name, "-n", namespace, "--ignore-not-found"], check=False)
 
-    shell_cmd = (
-        "set -euo pipefail; "
-        "mkdir -p /tmp/bench; "
-        "CLIENT_VER=$(python3 -c 'import vllm; print(vllm.__version__)'); "
-        'echo "VLLM_CLIENT_VERSION=${CLIENT_VER}"; '
-        + " ".join(shlex.quote(a) for a in bench_argv)
-        + f"; echo '{RESULT_BEGIN}'; cat /tmp/bench/run.json; echo ''; echo '{RESULT_END}'"
-    )
+    if use_slim_client:
+        shell_cmd = (
+            "set -euo pipefail; "
+            "mkdir -p /tmp/bench; "
+            f'echo "VLLM_CLIENT_VERSION={VLLM_VERSION}"; '
+            + " ".join(shlex.quote(a) for a in bench_argv)
+            + f"; echo '{RESULT_BEGIN}'; cat /tmp/bench/run.json; echo ''; echo '{RESULT_END}'"
+        )
+        resources = {
+            "requests": {"cpu": "250m", "memory": "256Mi"},
+            "limits": {"cpu": "1000m", "memory": "1Gi"},
+        }
+    else:
+        shell_cmd = (
+            "set -euo pipefail; "
+            "mkdir -p /tmp/bench; "
+            "CLIENT_VER=$(python3 -c 'import vllm; print(vllm.__version__)'); "
+            'echo "VLLM_CLIENT_VERSION=${CLIENT_VER}"; '
+            + " ".join(shlex.quote(a) for a in bench_argv)
+            + f"; echo '{RESULT_BEGIN}'; cat /tmp/bench/run.json; echo ''; echo '{RESULT_END}'"
+        )
+        resources = {
+            "requests": {"cpu": "500m", "memory": "1Gi"},
+            "limits": {"cpu": "1500m", "memory": "2500Mi"},
+        }
 
+    container_spec: dict[str, Any] = {
+        "name": "bench-client",
+        "image": client_image,
+        "imagePullPolicy": "IfNotPresent",
+        "command": ["bash", "-c", shell_cmd],
+        "resources": resources,
+    }
     pod_spec: dict[str, Any] = {
         "restartPolicy": "Never",
         "enableServiceLinks": False,
         "nodeSelector": client_node_selector or {"workload": "system"},
-        "containers": [
-            {
-                "name": "bench-client",
-                "image": client_image,
-                "imagePullPolicy": "IfNotPresent",
-                "command": ["bash", "-c", shell_cmd],
-                "resources": {
-                    "requests": {"cpu": "500m", "memory": "1Gi"},
-                    "limits": {"cpu": "1500m", "memory": "2500Mi"},
-                },
-            }
-        ],
+        "containers": [container_spec],
     }
+    if use_slim_client:
+        container_spec["volumeMounts"] = [{"name": "slim-client", "mountPath": "/bench", "readOnly": True}]
+        pod_spec["volumes"] = [{"name": "slim-client", "configMap": {"name": SLIM_CLIENT_CM_NAME}}]
     if client_node_name:
         pod_spec["nodeName"] = client_node_name
     if client_tolerations:
@@ -572,8 +612,8 @@ def main() -> int:
     )
     parser.add_argument(
         "--client-image",
-        default=None,
-        help="Optional digest-pinned slim client image override (defaults to server image if omitted).",
+        default=SLIM_CLIENT_IMAGE,
+        help="Digest-pinned client image (defaults to slim python:3.12-slim off-GPU client per METHOD.md).",
     )
     parser.add_argument(
         "--no-restart-between-cases",
@@ -612,8 +652,9 @@ def main() -> int:
     repo_sha = git_commit_sha()
     kube_ver = get_kube_server_version()
     client_node_name = pick_system_client_node() if args.client_placement == "system" else None
-    client_image = args.client_image or VLLM_IMAGE
-    if args.image_repo and not args.client_image:
+    client_image = args.client_image
+    use_slim_client = "vllm-openai" not in client_image
+    if args.image_repo and not use_slim_client:
         digest = VLLM_IMAGE.split("@", 1)[1]
         client_image = f"{args.image_repo}:v{VLLM_VERSION}@{digest}"
 
@@ -711,6 +752,8 @@ def main() -> int:
 
         case_idx = 0
         pinned_node_for_restarts: str | None = None
+        if use_slim_client:
+            sync_slim_client_configmap(args.namespace)
         try:
             for w_name in workloads:
                 w_spec = WORKLOAD_SPECS[w_name]
@@ -745,6 +788,7 @@ def main() -> int:
                             num_prompts=args.num_prompts,
                             num_warmups=args.num_warmups,
                             seed=seed,
+                            use_slim_client=use_slim_client,
                         )
                         print(
                             f"--> Running {run_id} (prompts={args.num_prompts}, warmups={args.num_warmups})...",
@@ -766,6 +810,7 @@ def main() -> int:
                             pod_name=client_pod,
                             client_image=client_image,
                             bench_argv=argv,
+                            use_slim_client=use_slim_client,
                             client_node_name=pod_client_node,
                             client_node_selector=pod_client_sel,
                             client_tolerations=pod_client_tols,
@@ -877,6 +922,8 @@ def main() -> int:
                             flush=True,
                         )
         finally:
+            if use_slim_client:
+                delete_slim_client_configmap(args.namespace)
             if pinned_node_for_restarts:
                 run_cmd(
                     ["kubectl", "annotate", "node", pinned_node_for_restarts, "karpenter.sh/do-not-disrupt-"],
