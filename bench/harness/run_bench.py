@@ -15,6 +15,7 @@ import json
 import os
 import re
 import shlex
+import statistics
 import subprocess
 import sys
 import time
@@ -554,6 +555,64 @@ INSTANCE_VALUES_FILES: dict[str, str] = {
 }
 
 
+def wait_for_zero_gpu_nodeclaims(timeout_s: int = 600) -> None:
+    """Wait until Karpenter removes all gpu-spot NodeClaims (required between 8-vCPU 2xlarge instances)."""
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        ncs = kubectl_json(["get", "nodeclaims", "-l", "karpenter.sh/nodepool=gpu-spot"], check=False).get("items") or []
+        if not ncs:
+            return
+        print(f"    waiting for {len(ncs)} GPU NodeClaim(s) to clear...", flush=True)
+        time.sleep(10)
+    raise RuntimeError("Timed out waiting for GPU NodeClaims to reach 0 before next instance")
+
+
+def collect_pod_spot_events(namespace: str, pod_uid: str) -> list[dict[str, str]]:
+    """Collect InsufficientCapacityError events tied to the vLLM pod launch."""
+    data = kubectl_json(
+        ["get", "events", "-n", namespace, "--field-selector", f"involvedObject.uid={pod_uid}"],
+        check=False,
+    )
+    out: list[dict[str, str]] = []
+    for ev in data.get("items") or []:
+        reason = ev.get("reason", "")
+        msg = ev.get("message", "")
+        if reason == "InsufficientCapacityError" or "InsufficientInstanceCapacity" in msg:
+            ts = ev.get("lastTimestamp") or ev.get("eventTime") or utc_now_str()
+            out.append({"timestamp_utc": str(ts), "event_type": "insufficient_capacity", "detail": msg})
+    return out
+
+
+def estimate_num_prompts(
+    *,
+    workload_name: str,
+    load_mode: str,
+    setting: dict[str, Any],
+    fixed_num_prompts: int,
+    target_duration_s: float | None,
+    min_prompts: int,
+    max_prompts: int,
+    prev_measured_rps: float | None,
+) -> int:
+    """Return a deterministic prompt count shared identically across all 3 trials of a setting."""
+    if target_duration_s is None or target_duration_s <= 0:
+        return fixed_num_prompts
+    if load_mode == "open_loop_poisson":
+        est_rps = float(setting["request_rate_rps"])
+    elif load_mode == "open_loop_ramp_up":
+        est_rps = 0.5 * (float(setting["ramp_up_start_rps"]) + float(setting["ramp_up_end_rps"]))
+    else:
+        conc = int(setting["max_concurrency"])
+        # Estimate RPS from previous concurrency (sub-linear scaling) or baseline single-stream RPS
+        base_c1_rps = 0.95 if workload_name in {"short-chat", "shared-prefix"} else 0.45
+        if prev_measured_rps is not None and prev_measured_rps > 0:
+            est_rps = max(prev_measured_rps * 1.4, base_c1_rps * min(conc, 32))
+        else:
+            est_rps = base_c1_rps * min(conc, 32)
+    raw = round(est_rps * target_duration_s)
+    return max(min_prompts, min(max_prompts, raw))
+
+
 def restart_vllm_engine(namespace: str, node_name: str) -> str:
     """Cleanly restart vLLM pod on the kept GPU node to reset KV/prefix caches and counters."""
     run_cmd(["kubectl", "annotate", "node", node_name, "karpenter.sh/do-not-disrupt=true", "--overwrite"])
@@ -598,6 +657,19 @@ def main() -> int:
     parser.add_argument("--ramp-up-end-rps", type=int, default=16)
     parser.add_argument("--trials", type=int, default=3)
     parser.add_argument("--num-prompts", type=int, default=200)
+    parser.add_argument(
+        "--target-duration-s",
+        type=float,
+        default=None,
+        help="Optional target steady-state duration (s) per trial to auto-size num_prompts per setting.",
+    )
+    parser.add_argument("--min-prompts", type=int, default=32)
+    parser.add_argument("--max-prompts", type=int, default=4000)
+    parser.add_argument(
+        "--stop-when-goodput-falls",
+        action="store_true",
+        help="In closed-loop sweeps, stop ascending past c>=32 once median goodput drops or p95 SLA fails.",
+    )
     parser.add_argument("--num-warmups", type=int, default=16)
     parser.add_argument("--base-seed", type=int, default=42)
     parser.add_argument("--namespace", default="inference")
@@ -658,7 +730,9 @@ def main() -> int:
         digest = VLLM_IMAGE.split("@", 1)[1]
         client_image = f"{args.image_repo}:v{VLLM_VERSION}@{digest}"
 
-    for inst in instances:
+    for inst_idx, inst in enumerate(instances):
+        if inst_idx > 0:
+            wait_for_zero_gpu_nodeclaims()
         values_file = CHART_DIR / INSTANCE_VALUES_FILES[inst]
         print(f"\n=== Deploying vLLM on {inst} ({args.model}) ===", flush=True)
         helm_cmd = [
@@ -691,6 +765,8 @@ def main() -> int:
         if not pods:
             raise RuntimeError("No Running vLLM server pod found after helm upgrade --wait")
         vllm_pod = pods[0]["metadata"]["name"]
+        vllm_pod_uid = pods[0]["metadata"]["uid"]
+        launch_spot_events = collect_pod_spot_events(args.namespace, vllm_pod_uid)
         node_name = pods[0]["spec"]["nodeName"]
         node = kubectl_json(["get", "node", node_name])
         labels = node["metadata"]["labels"]
@@ -757,6 +833,8 @@ def main() -> int:
         try:
             for w_name in workloads:
                 w_spec = WORKLOAD_SPECS[w_name]
+                prev_measured_rps: float | None = None
+                prev_median_goodput: float | None = None
                 for setting in load_settings:
                     restarted_before_case = case_idx == 0
                     if case_idx > 0 and not args.no_restart_between_cases:
@@ -767,9 +845,24 @@ def main() -> int:
                         restarted_before_case = True
                     case_idx += 1
 
+                    case_num_prompts = estimate_num_prompts(
+                        workload_name=w_name,
+                        load_mode=args.load_mode,
+                        setting=setting,
+                        fixed_num_prompts=args.num_prompts,
+                        target_duration_s=args.target_duration_s,
+                        min_prompts=args.min_prompts,
+                        max_prompts=args.max_prompts,
+                        prev_measured_rps=prev_measured_rps,
+                    )
+                    trial_rps_vals: list[float] = []
+                    trial_goodput_vals: list[float] = []
+                    trial_sla_passed: list[bool] = []
+
                     for trial in range(1, args.trials + 1):
                         seed = args.base_seed + (trial - 1)
                         started_utc = utc_now_str()
+                        t_trial_start = time.monotonic()
                         spot_start = fetch_live_spot_price(args.region, inst, az)
                         short_inst = inst.replace(".2xlarge", "2xl").replace(".xlarge", "xl")
                         ts_tag = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -785,13 +878,13 @@ def main() -> int:
                             ramp_up_strategy=setting.get("ramp_up_strategy"),
                             ramp_up_start_rps=setting.get("ramp_up_start_rps"),
                             ramp_up_end_rps=setting.get("ramp_up_end_rps"),
-                            num_prompts=args.num_prompts,
+                            num_prompts=case_num_prompts,
                             num_warmups=args.num_warmups,
                             seed=seed,
                             use_slim_client=use_slim_client,
                         )
                         print(
-                            f"--> Running {run_id} (prompts={args.num_prompts}, warmups={args.num_warmups})...",
+                            f"--> Running {run_id} (prompts={case_num_prompts}, warmups={args.num_warmups})...",
                             flush=True,
                         )
                         client_pod = f"bench-{short_inst}-{w_name[:4]}-{setting['tag']}-t{trial}".lower()
@@ -805,22 +898,141 @@ def main() -> int:
                             pod_client_node = client_node_name
                             pod_client_sel = {"workload": "system"}
                             pod_client_tols = None
-                        raw_metrics, client_ver = run_bench_client_pod(
-                            namespace=args.namespace,
-                            pod_name=client_pod,
-                            client_image=client_image,
-                            bench_argv=argv,
-                            use_slim_client=use_slim_client,
-                            client_node_name=pod_client_node,
-                            client_node_selector=pod_client_sel,
-                            client_tolerations=pod_client_tols,
-                        )
+
+                        ice_events = launch_spot_events if (case_idx == 1 and trial == 1) else []
+                        try:
+                            raw_metrics, client_ver = run_bench_client_pod(
+                                namespace=args.namespace,
+                                pod_name=client_pod,
+                                client_image=client_image,
+                                bench_argv=argv,
+                                use_slim_client=use_slim_client,
+                                client_node_name=pod_client_node,
+                                client_node_selector=pod_client_sel,
+                                client_tolerations=pod_client_tols,
+                            )
+                        except RuntimeError as exc:
+                            ended_utc = utc_now_str()
+                            spot_end = fetch_live_spot_price(args.region, inst, az)
+                            elapsed_min = round((time.monotonic() - t_trial_start) / 60.0, 2)
+                            pod_after = kubectl_json(["get", "pod", vllm_pod, "-n", args.namespace], check=False)
+                            is_interrupted = not pod_after or (pod_after.get("status") or {}).get("reason") in {
+                                "Evicted",
+                                "NodeLost",
+                                "Preempted",
+                            }
+                            fail_events = list(ice_events)
+                            if is_interrupted:
+                                fail_events.append(
+                                    {
+                                        "timestamp_utc": ended_utc,
+                                        "event_type": "spot_interruption",
+                                        "detail": str(exc)[:300],
+                                    }
+                                )
+                            fail_rec: dict[str, Any] = {
+                                "schema_version": "1.0.0",
+                                "run_id": run_id,
+                                "outcome": "interrupted" if is_interrupted else "failed",
+                                "failure_reason": str(exc)[:500],
+                                "rerun_of": None,
+                                "superseded_by": None,
+                                "experiment_label": args.experiment_label,
+                                "provenance": {
+                                    "region": args.region,
+                                    "availability_zone": az,
+                                    "instance_type": inst,
+                                    "capacity_type": cap_type,
+                                    "ami_id": ami_id,
+                                    "kubernetes_version": kube_ver,
+                                    "karpenter_version": KARPENTER_VERSION,
+                                    "gpu_name": server_info["gpu_name"],
+                                    "gpu_driver_version": server_info["gpu_driver_version"],
+                                    "image_digest": VLLM_IMAGE,
+                                    "client_image_digest": args.client_image or VLLM_IMAGE,
+                                    "client_placement": args.client_placement,
+                                    "chart_version": CHART_VERSION,
+                                    "model_id": args.model,
+                                    "model_revision": server_info["model_revision"],
+                                    "repo_commit_sha": repo_sha,
+                                    "command_line": argv,
+                                    "started_at_utc": started_utc,
+                                    "ended_at_utc": ended_utc,
+                                },
+                                "engine": {
+                                    "vllm_server_version": server_info["vllm_server_version"],
+                                    "vllm_client_version": VLLM_VERSION,
+                                    "max_num_seqs": server_info["max_num_seqs"],
+                                    "max_num_batched_tokens": server_info["max_num_batched_tokens"],
+                                    "gpu_memory_utilization": server_info["gpu_memory_utilization"],
+                                    "max_model_len": server_info["max_model_len"],
+                                    "dtype": server_info["dtype"],
+                                    "enable_prefix_caching": server_info["enable_prefix_caching"],
+                                    "engine_restarted_before_case": restarted_before_case,
+                                    "kv_cache_size_tokens": server_info["kv_cache_size_tokens"],
+                                    "kv_cache_max_concurrency": server_info["kv_cache_max_concurrency"],
+                                    "kv_cache_startup_log_line": server_info["kv_cache_startup_log_line"],
+                                },
+                                "workload": {
+                                    "name": w_spec["name"],
+                                    "dataset_name": w_spec["dataset_name"],
+                                    "input_tokens": w_spec["input_tokens"],
+                                    "prefix_tokens": w_spec["prefix_tokens"],
+                                    "suffix_tokens": w_spec["suffix_tokens"],
+                                    "num_prefixes": w_spec["num_prefixes"],
+                                    "output_tokens": w_spec["output_tokens"],
+                                    "load_mode": args.load_mode,
+                                    "max_concurrency": setting.get("max_concurrency"),
+                                    "request_rate_rps": setting.get("request_rate_rps"),
+                                    "burstiness": setting.get("burstiness"),
+                                    "ramp_up_strategy": setting.get("ramp_up_strategy"),
+                                    "ramp_up_start_rps": setting.get("ramp_up_start_rps"),
+                                    "ramp_up_end_rps": setting.get("ramp_up_end_rps"),
+                                    "num_prompts": case_num_prompts,
+                                    "num_warmups": args.num_warmups,
+                                    "seed": seed,
+                                    "ignore_eos": True,
+                                    "trial_index": trial,
+                                    "trial_count": args.trials,
+                                    "goodput_targets_ms": w_spec["goodput_targets_ms"],
+                                },
+                                "prices": {
+                                    "currency": "USD",
+                                    "spot_price_start_usd_hr": spot_start,
+                                    "spot_price_end_usd_hr": spot_end,
+                                    "spot_price_source": "aws ec2 describe-spot-price-history",
+                                    "on_demand_price_usd_hr": on_demand_price,
+                                    "on_demand_price_source": "aws pricing get-products",
+                                    "retrieved_at_utc": ended_utc,
+                                },
+                                "spot_events": {
+                                    "interruptions": 1 if is_interrupted else 0,
+                                    "insufficient_capacity_failures": len(ice_events),
+                                    "minutes_of_work_redone": elapsed_min if is_interrupted else 0.0,
+                                    "events": fail_events,
+                                },
+                                "metrics": None,
+                                "sla_evaluation": {
+                                    "meets_p95_ttft": False,
+                                    "meets_p95_tpot": False,
+                                    "meets_all_p95_targets": False,
+                                },
+                            }
+                            validate_result(fail_rec)
+                            fail_path = out_dir / f"{run_id}.json"
+                            fail_path.write_text(json.dumps(fail_rec, indent=2) + "\n", encoding="utf-8")
+                            print(f"    Recorded {fail_rec['outcome']} run -> {fail_path.relative_to(ROOT_DIR)}", flush=True)
+                            raise
+
                         ended_utc = utc_now_str()
                         spot_end = fetch_live_spot_price(args.region, inst, az)
                         metrics = map_vllm_metrics(raw_metrics)
                         targets = w_spec["goodput_targets_ms"]
                         meets_ttft = metrics["ttft_ms"]["p95"] <= targets["ttft"]
                         meets_tpot = metrics["tpot_ms"]["p95"] <= targets["tpot"]
+                        trial_rps_vals.append(metrics["request_throughput_rps"])
+                        trial_goodput_vals.append(metrics["request_goodput_rps"])
+                        trial_sla_passed.append(meets_ttft and meets_tpot)
 
                         record: dict[str, Any] = {
                             "schema_version": "1.0.0",
@@ -880,7 +1092,7 @@ def main() -> int:
                                 "ramp_up_strategy": setting.get("ramp_up_strategy"),
                                 "ramp_up_start_rps": setting.get("ramp_up_start_rps"),
                                 "ramp_up_end_rps": setting.get("ramp_up_end_rps"),
-                                "num_prompts": args.num_prompts,
+                                "num_prompts": case_num_prompts,
                                 "num_warmups": args.num_warmups,
                                 "seed": seed,
                                 "ignore_eos": True,
@@ -899,9 +1111,9 @@ def main() -> int:
                             },
                             "spot_events": {
                                 "interruptions": 0,
-                                "insufficient_capacity_failures": 0,
+                                "insufficient_capacity_failures": len(ice_events),
                                 "minutes_of_work_redone": 0.0,
-                                "events": [],
+                                "events": ice_events,
                             },
                             "metrics": metrics,
                             "sla_evaluation": {
@@ -921,6 +1133,27 @@ def main() -> int:
                             f"p95_tpot={metrics['tpot_ms']['p95']:.1f}ms",
                             flush=True,
                         )
+
+                    if trial_rps_vals:
+                        prev_measured_rps = float(statistics.median(trial_rps_vals))
+                    if trial_goodput_vals and args.load_mode == "closed_loop":
+                        cur_med_goodput = float(statistics.median(trial_goodput_vals))
+                        conc_val = int(setting["max_concurrency"])
+                        if (
+                            args.stop_when_goodput_falls
+                            and conc_val >= 32
+                            and (
+                                (prev_median_goodput is not None and cur_med_goodput < prev_median_goodput)
+                                or not any(trial_sla_passed)
+                            )
+                        ):
+                            print(
+                                f"--> Stopping {w_name} concurrency sweep at c={conc_val} "
+                                f"(median goodput={cur_med_goodput:.2f} rps, sla_pass={any(trial_sla_passed)}).",
+                                flush=True,
+                            )
+                            break
+                        prev_median_goodput = cur_med_goodput
         finally:
             if use_slim_client:
                 delete_slim_client_configmap(args.namespace)
@@ -930,7 +1163,7 @@ def main() -> int:
                     check=False,
                 )
 
-        if args.uninstall_after:
+        if args.uninstall_after or (inst_idx + 1 < len(instances)):
             print(f"--> Uninstalling vLLM after finishing {inst}...", flush=True)
             run_cmd(["helm", "uninstall", "vllm", "-n", args.namespace, "--wait", "--timeout", "3m"], check=False)
 

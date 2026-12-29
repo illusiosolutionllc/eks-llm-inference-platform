@@ -104,8 +104,11 @@ bench: ## Run vLLM serving benchmark harness (workloads 128/128, 2k/256, shared-
 		--workloads "$(or $(WORKLOADS),short-chat,long-context)" \
 		--load-mode "$(or $(LOAD_MODE),closed_loop)" \
 		--concurrencies "$(or $(CONCURRENCIES),1,4,16,32)" \
+		$(if $(REQUEST_RATES),--request-rates "$(REQUEST_RATES)",) \
 		--trials "$(or $(TRIALS),3)" \
 		--num-prompts "$(or $(NUM_PROMPTS),200)" \
+		$(if $(TARGET_DURATION_S),--target-duration-s "$(TARGET_DURATION_S)",) \
+		$(if $(STOP_WHEN_GOODPUT_FALLS),--stop-when-goodput-falls,) \
 		--num-warmups "$(or $(NUM_WARMUPS),16)" \
 		--region "$${AWS_REGION:-$(AWS_REGION)}" \
 		$(if $(OUT_DIR),--out-dir "$(OUT_DIR)",) \
