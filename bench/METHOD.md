@@ -101,7 +101,7 @@ All runs target `--backend openai --endpoint /v1/completions` so prompt lengths 
 - `--num-warmups <int>` (default `16`)
 - `--percentile-metrics ttft,tpot,itl,e2el`
 - `--metric-percentiles 50,95,99`
-- `--num-prompts <int>` (sized per setting so steady-state execution lasts at least 3 minutes / 180 s)
+- `--num-prompts <int>` (sized per setting so steady-state execution lasts `60–180 s`; Benchmark #0 `v0` used `TARGET_DURATION_S=60` across 46 settings × 3 trials, while Milestone 4+ saturated runs target `180 s`)
 - `--save-result --result-dir <dir> --result-filename <file>`
 
 ### 5.4 Closed-loop concurrency sweep (`closed_loop`)

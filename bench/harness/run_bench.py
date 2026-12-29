@@ -613,9 +613,87 @@ def estimate_num_prompts(
     return max(min_prompts, min(max_prompts, raw))
 
 
-def restart_vllm_engine(namespace: str, node_name: str) -> str:
+def get_running_vllm_pod(namespace: str) -> dict[str, Any]:
+    """Return the active Running (non-terminating) vLLM pod object."""
+    pods = [
+        p
+        for p in kubectl_json(["get", "pods", "-n", namespace, "-l", "app.kubernetes.io/name=vllm"])["items"]
+        if (p.get("status") or {}).get("phase") == "Running"
+        and not (p.get("metadata") or {}).get("deletionTimestamp")
+    ]
+    if not pods:
+        raise RuntimeError("No Running vLLM server pod found")
+    return pods[0]
+
+
+def inspect_running_vllm_target(
+    *,
+    namespace: str,
+    expected_inst: str,
+    region: str,
+    model_id: str,
+) -> dict[str, Any]:
+    """Inspect active vLLM pod + node metadata (used on deploy and after Spot failover)."""
+    pod = get_running_vllm_pod(namespace)
+    vllm_pod = str(pod["metadata"]["name"])
+    vllm_pod_uid = str(pod["metadata"]["uid"])
+    node_name = str(pod["spec"]["nodeName"])
+    node = kubectl_json(["get", "node", node_name])
+    labels = node["metadata"]["labels"]
+    az = str(labels["topology.kubernetes.io/zone"])
+    cap_type = str(labels["karpenter.sh/capacity-type"])
+    actual_inst = str(labels["node.kubernetes.io/instance-type"])
+    if actual_inst != expected_inst:
+        raise RuntimeError(f"Expected {expected_inst}, got {actual_inst}")
+
+    ncs = kubectl_json(["get", "nodeclaims", "-l", "karpenter.sh/nodepool=gpu-spot"]).get("items") or []
+    ami_id = next(
+        (
+            (nc.get("status") or {}).get("imageID")
+            for nc in ncs
+            if (nc.get("status") or {}).get("nodeName") == node_name
+        ),
+        None,
+    )
+    if not ami_id:
+        iid = node["spec"]["providerID"].split("/")[-1]
+        ami_id = run_cmd(
+            [
+                "aws",
+                "ec2",
+                "describe-instances",
+                "--region",
+                region,
+                "--instance-ids",
+                iid,
+                "--query",
+                "Reservations[0].Instances[0].ImageId",
+                "--output",
+                "text",
+            ]
+        ).strip()
+
+    server_info = inspect_vllm_server(namespace, vllm_pod, model_id)
+    return {
+        "vllm_pod": vllm_pod,
+        "vllm_pod_uid": vllm_pod_uid,
+        "node_name": node_name,
+        "az": az,
+        "cap_type": cap_type,
+        "ami_id": str(ami_id),
+        "server_info": server_info,
+    }
+
+
+def restart_vllm_engine(namespace: str, node_name: str) -> tuple[str, str, str]:
     """Cleanly restart vLLM pod on the kept GPU node to reset KV/prefix caches and counters."""
-    run_cmd(["kubectl", "annotate", "node", node_name, "karpenter.sh/do-not-disrupt=true", "--overwrite"])
+    # Re-resolve live node in case Spot failover replaced the original node before restart.
+    try:
+        cur_pod = get_running_vllm_pod(namespace)
+        live_node = str((cur_pod.get("spec") or {}).get("nodeName") or node_name)
+    except RuntimeError:
+        live_node = node_name
+    run_cmd(["kubectl", "annotate", "node", live_node, "karpenter.sh/do-not-disrupt=true", "--overwrite"], check=False)
     run_cmd(["kubectl", "scale", "deployment/vllm", "-n", namespace, "--replicas=0"])
     deadline = time.monotonic() + 180
     while time.monotonic() < deadline:
@@ -628,15 +706,8 @@ def restart_vllm_engine(namespace: str, node_name: str) -> str:
         ["kubectl", "rollout", "status", "deployment/vllm", "-n", namespace, "--timeout=10m"],
         timeout=660,
     )
-    pods = [
-        p
-        for p in kubectl_json(["get", "pods", "-n", namespace, "-l", "app.kubernetes.io/name=vllm"])["items"]
-        if (p.get("status") or {}).get("phase") == "Running"
-        and not (p.get("metadata") or {}).get("deletionTimestamp")
-    ]
-    if not pods:
-        raise RuntimeError("No Running vLLM pod after engine restart between cases")
-    return str(pods[0]["metadata"]["name"])
+    pod = get_running_vllm_pod(namespace)
+    return str(pod["metadata"]["name"]), str(pod["metadata"]["uid"]), str(pod["spec"]["nodeName"])
 
 
 def main() -> int:
@@ -691,6 +762,11 @@ def main() -> int:
         "--no-restart-between-cases",
         action="store_true",
         help="Skip clean vLLM engine restart between cases (allowed only for labeled experiments).",
+    )
+    parser.add_argument(
+        "--force-restart-first",
+        action="store_true",
+        help="Force a clean vLLM engine restart even before the first case (use when reusing a warm GPU node).",
     )
     parser.add_argument("--image-repo", default=None, help="Optional override for vLLM container repo (same digest).")
     parser.add_argument("--uninstall-after", action="store_true", help="Uninstall vLLM after finishing all instances.")
@@ -756,54 +832,20 @@ def main() -> int:
             helm_cmd.extend(["--set", f"image.repository={args.image_repo}"])
         run_cmd(helm_cmd, timeout=1200)
 
-        pods = [
-            p
-            for p in kubectl_json(["get", "pods", "-n", args.namespace, "-l", "app.kubernetes.io/name=vllm"])["items"]
-            if (p.get("status") or {}).get("phase") == "Running"
-            and not (p.get("metadata") or {}).get("deletionTimestamp")
-        ]
-        if not pods:
-            raise RuntimeError("No Running vLLM server pod found after helm upgrade --wait")
-        vllm_pod = pods[0]["metadata"]["name"]
-        vllm_pod_uid = pods[0]["metadata"]["uid"]
-        launch_spot_events = collect_pod_spot_events(args.namespace, vllm_pod_uid)
-        node_name = pods[0]["spec"]["nodeName"]
-        node = kubectl_json(["get", "node", node_name])
-        labels = node["metadata"]["labels"]
-        az = labels["topology.kubernetes.io/zone"]
-        cap_type = labels["karpenter.sh/capacity-type"]
-        actual_inst = labels["node.kubernetes.io/instance-type"]
-        if actual_inst != inst:
-            raise RuntimeError(f"Expected {inst}, got {actual_inst}")
-
-        ncs = kubectl_json(["get", "nodeclaims", "-l", "karpenter.sh/nodepool=gpu-spot"]).get("items") or []
-        ami_id = next(
-            (
-                (nc.get("status") or {}).get("imageID")
-                for nc in ncs
-                if (nc.get("status") or {}).get("nodeName") == node_name
-            ),
-            None,
+        target = inspect_running_vllm_target(
+            namespace=args.namespace,
+            expected_inst=inst,
+            region=args.region,
+            model_id=args.model,
         )
-        if not ami_id:
-            iid = node["spec"]["providerID"].split("/")[-1]
-            ami_id = run_cmd(
-                [
-                    "aws",
-                    "ec2",
-                    "describe-instances",
-                    "--region",
-                    args.region,
-                    "--instance-ids",
-                    iid,
-                    "--query",
-                    "Reservations[0].Instances[0].ImageId",
-                    "--output",
-                    "text",
-                ]
-            ).strip()
-
-        server_info = inspect_vllm_server(args.namespace, vllm_pod, args.model)
+        vllm_pod = target["vllm_pod"]
+        vllm_pod_uid = target["vllm_pod_uid"]
+        node_name = target["node_name"]
+        az = target["az"]
+        cap_type = target["cap_type"]
+        ami_id = target["ami_id"]
+        server_info = target["server_info"]
+        launch_spot_events = collect_pod_spot_events(args.namespace, vllm_pod_uid)
         on_demand_price = fetch_live_on_demand_price(args.region, inst)
         base_url = f"http://vllm.{args.namespace}.svc.cluster.local:8000"
 
@@ -837,11 +879,20 @@ def main() -> int:
                 prev_median_goodput: float | None = None
                 for setting in load_settings:
                     restarted_before_case = case_idx == 0
-                    if case_idx > 0 and not args.no_restart_between_cases:
+                    if (case_idx > 0 or args.force_restart_first) and not args.no_restart_between_cases:
                         print(f"--> Restarting vLLM engine cleanly before {w_name}/{setting['tag']}...", flush=True)
+                        vllm_pod, vllm_pod_uid, node_name = restart_vllm_engine(args.namespace, node_name)
                         pinned_node_for_restarts = node_name
-                        vllm_pod = restart_vllm_engine(args.namespace, node_name)
-                        server_info = inspect_vllm_server(args.namespace, vllm_pod, args.model)
+                        target = inspect_running_vllm_target(
+                            namespace=args.namespace,
+                            expected_inst=inst,
+                            region=args.region,
+                            model_id=args.model,
+                        )
+                        az = target["az"]
+                        cap_type = target["cap_type"]
+                        ami_id = target["ami_id"]
+                        server_info = target["server_info"]
                         restarted_before_case = True
                     case_idx += 1
 
@@ -1030,15 +1081,54 @@ def main() -> int:
                         targets = w_spec["goodput_targets_ms"]
                         meets_ttft = metrics["ttft_ms"]["p95"] <= targets["ttft"]
                         meets_tpot = metrics["tpot_ms"]["p95"] <= targets["tpot"]
-                        trial_rps_vals.append(metrics["request_throughput_rps"])
-                        trial_goodput_vals.append(metrics["request_goodput_rps"])
-                        trial_sla_passed.append(meets_ttft and meets_tpot)
+
+                        # Detect mid-trial Spot interruption / node replacement even if client recovered on new pod.
+                        pod_changed = False
+                        try:
+                            cur_pod = get_running_vllm_pod(args.namespace)
+                            cur_uid = str(cur_pod["metadata"]["uid"])
+                            cur_node = str((cur_pod.get("spec") or {}).get("nodeName") or "")
+                            pod_changed = cur_uid != vllm_pod_uid or cur_node != node_name
+                        except RuntimeError:
+                            pod_changed = True
+
+                        trial_outcome = "ok"
+                        trial_failure_reason: str | None = None
+                        trial_spot_events = list(ice_events)
+                        trial_interruptions = 0
+                        trial_redone_min = 0.0
+                        if pod_changed:
+                            trial_outcome = "interrupted"
+                            trial_interruptions = 1
+                            trial_redone_min = round((time.monotonic() - t_trial_start) / 60.0, 2)
+                            trial_failure_reason = (
+                                f"vLLM pod/node replaced mid-trial (previous pod={vllm_pod} node={node_name}; "
+                                f"failed_requests={metrics['failed']})."
+                            )
+                            trial_spot_events.append(
+                                {
+                                    "timestamp_utc": ended_utc,
+                                    "event_type": "spot_interruption",
+                                    "detail": trial_failure_reason,
+                                }
+                            )
+                        elif metrics["failed"] > 0:
+                            trial_outcome = "failed"
+                            trial_failure_reason = (
+                                f"{metrics['failed']} of {metrics['completed'] + metrics['failed']} requests failed."
+                            )
+
+                        meets_all = trial_outcome == "ok" and meets_ttft and meets_tpot
+                        if trial_outcome == "ok":
+                            trial_rps_vals.append(metrics["request_throughput_rps"])
+                            trial_goodput_vals.append(metrics["request_goodput_rps"])
+                            trial_sla_passed.append(meets_all)
 
                         record: dict[str, Any] = {
                             "schema_version": "1.0.0",
                             "run_id": run_id,
-                            "outcome": "ok",
-                            "failure_reason": None,
+                            "outcome": trial_outcome,
+                            "failure_reason": trial_failure_reason,
                             "rerun_of": None,
                             "superseded_by": None,
                             "experiment_label": args.experiment_label,
@@ -1110,29 +1200,48 @@ def main() -> int:
                                 "retrieved_at_utc": ended_utc,
                             },
                             "spot_events": {
-                                "interruptions": 0,
+                                "interruptions": trial_interruptions,
                                 "insufficient_capacity_failures": len(ice_events),
-                                "minutes_of_work_redone": 0.0,
-                                "events": ice_events,
+                                "minutes_of_work_redone": trial_redone_min,
+                                "events": trial_spot_events,
                             },
                             "metrics": metrics,
                             "sla_evaluation": {
                                 "meets_p95_ttft": meets_ttft,
                                 "meets_p95_tpot": meets_tpot,
-                                "meets_all_p95_targets": meets_ttft and meets_tpot,
+                                "meets_all_p95_targets": meets_all,
                             },
                         }
                         validate_result(record)
                         out_path = out_dir / f"{run_id}.json"
                         out_path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
                         print(
-                            f"    Saved {out_path.relative_to(ROOT_DIR)} | "
+                            f"    Saved {out_path.relative_to(ROOT_DIR)} | outcome={trial_outcome} | "
                             f"out_tok/s={metrics['output_throughput_tok_s']:.1f} | "
                             f"goodput={metrics['request_goodput_rps']:.2f} rps | "
                             f"p95_ttft={metrics['ttft_ms']['p95']:.1f}ms | "
                             f"p95_tpot={metrics['tpot_ms']['p95']:.1f}ms",
                             flush=True,
                         )
+                        if pod_changed:
+                            print("--> Refreshing vLLM target after mid-trial failover...", flush=True)
+                            run_cmd(
+                                ["kubectl", "rollout", "status", "deployment/vllm", "-n", args.namespace, "--timeout=12m"],
+                                timeout=750,
+                            )
+                            target = inspect_running_vllm_target(
+                                namespace=args.namespace,
+                                expected_inst=inst,
+                                region=args.region,
+                                model_id=args.model,
+                            )
+                            vllm_pod = target["vllm_pod"]
+                            vllm_pod_uid = target["vllm_pod_uid"]
+                            node_name = target["node_name"]
+                            az = target["az"]
+                            cap_type = target["cap_type"]
+                            ami_id = target["ami_id"]
+                            server_info = target["server_info"]
 
                     if trial_rps_vals:
                         prev_measured_rps = float(statistics.median(trial_rps_vals))

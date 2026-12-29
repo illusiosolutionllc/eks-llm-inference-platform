@@ -4,16 +4,278 @@
 # have an entry here tracing directly to an immutable raw JSON file in
 # bench/results/ (checksummed in bench/results/MANIFEST.sha256 on each release).
 #
-# Required fields per claim entry:
-#   - id:           Unique claim identifier (e.g. CLAIM-001)
-#   - claim:        Exact published statement and value (with units and scenario if cold-start)
-#   - proof_label:  One of: open-benchmark | measured-baseline | measured-target | demo-data | target-unmeasured
-#   - run_id:       Exact run_id from the raw JSON file (or list of 3 trial run_ids)
-#   - raw_file:     Repo-relative path to the raw JSON file under bench/results/ (or list)
-#   - scenario:     Optional (required for cold-start claims: fresh-node | warm-node | warm-node-s3-mountpoint)
-#   - verified_at:  UTC date (YYYY-MM-DD) when checked against MANIFEST.sha256
-#
-# Status: Method published prior to Benchmark #0 — no benchmark results exist yet.
+# Notes for Benchmark #0 (v0, 2026-12-29):
+# - Closed-loop (CLAIM-003..008) and open-loop Poisson (CLAIM-009..014) operating
+#   points are recorded separately (never mixed in one "best" claim).
+# - Every Benchmark #0 operating point reports BOTH day-of-run Spot and On-Demand
+#   prices recorded in the raw JSONs, alongside actual_capacity_type paid on AWS.
+# - All "fully loaded (1 GPU)" figures charge the entire $0.2532/hr fixed non-GPU
+#   cluster overhead (EKS + 2x t3.medium + NAT + EBS + transfer) to ONE GPU.
 
 schema_version: "1.0.0"
-claims: []
+claims:
+  - id: CLAIM-001
+    claim: >-
+      Cold-start fresh-node baseline on g5.xlarge (1x NVIDIA A10G, Qwen2.5-1.5B-Instruct,
+      vllm/vllm-openai:v0.35.0 9.31 GiB image from Docker Hub) is 503.0 s median (500.0–512.0 s,
+      ~8.4 minutes), including 308.2 s image pull and 65.5 ms first-request TTFT.
+    proof_label: measured-baseline
+    scenario: fresh-node
+    run_id:
+      - 20261221T164650Z-g5xl-fresh-node-r1
+      - 20261221T170228Z-g5xl-fresh-node-r2
+      - 20261221T171757Z-g5xl-fresh-node-r3
+    raw_file:
+      - bench/results/cold-start/2026-12-21/20261221T164650Z-g5xl-fresh-node-r1.json
+      - bench/results/cold-start/2026-12-21/20261221T170228Z-g5xl-fresh-node-r2.json
+      - bench/results/cold-start/2026-12-21/20261221T171757Z-g5xl-fresh-node-r3.json
+    verified_at: "2026-12-29"
+
+  - id: CLAIM-002
+    claim: >-
+      Cold-start warm-node baseline (node up, image cached, weights and torch.compile cache cold)
+      on g5.xlarge (Qwen2.5-1.5B-Instruct) is 91.0 s median (91.0–91.0 s) with 55.0 ms first-request TTFT.
+    proof_label: measured-baseline
+    scenario: warm-node
+    run_id:
+      - 20261221T172652Z-g5xl-warm-node-r1
+      - 20261221T172853Z-g5xl-warm-node-r2
+      - 20261221T173054Z-g5xl-warm-node-r3
+    raw_file:
+      - bench/results/cold-start/2026-12-21/20261221T172652Z-g5xl-warm-node-r1.json
+      - bench/results/cold-start/2026-12-21/20261221T172853Z-g5xl-warm-node-r2.json
+      - bench/results/cold-start/2026-12-21/20261221T173054Z-g5xl-warm-node-r3.json
+    verified_at: "2026-12-29"
+
+  - id: CLAIM-003
+    claim: >-
+      Benchmark #0 closed-loop g5.2xlarge (1x NVIDIA A10G, Qwen2.5-1.5B-Instruct, actual cap: on-demand
+      after Spot failover) short-chat (128/128, p95 TTFT<=500ms, TPOT<=30ms) peaks at c=64 with 36.67 rps
+      median goodput (4,693.7 goodput out tok/s, p95 TTFT 417.5 ms, p95 TPOT 12.88 ms; <=10% spread).
+      At Spot ($0.8549/hr): $0.051/$0.101/$0.253 per 1M out GPU-only and $0.066/$0.131/$0.328 fully loaded
+      (1 GPU, +$0.2532/hr). At On-Demand ($1.2120/hr): $0.072/$0.143/$0.359 GPU-only and
+      $0.087/$0.173/$0.434 fully loaded (1 GPU) at 100%/50%/20% utilisation.
+    proof_label: open-benchmark
+    run_id:
+      - 20261229T094108Z-g52xl-short-chat-c64-t1
+      - 20261229T094217Z-g52xl-short-chat-c64-t2
+      - 20261229T094332Z-g52xl-short-chat-c64-t3
+    raw_file:
+      - bench/results/2026-12-29/20261229T094108Z-g52xl-short-chat-c64-t1.json
+      - bench/results/2026-12-29/20261229T094217Z-g52xl-short-chat-c64-t2.json
+      - bench/results/2026-12-29/20261229T094332Z-g52xl-short-chat-c64-t3.json
+    verified_at: "2026-12-29"
+
+  - id: CLAIM-004
+    claim: >-
+      Benchmark #0 closed-loop g5.2xlarge (actual cap: on-demand after Spot failover, Qwen2.5-1.5B-Instruct)
+      shared-prefix (1024+256/128, p95 TTFT<=500ms, TPOT<=30ms) peaks at c=32 with 17.18 rps median goodput
+      (2,198.8 goodput out tok/s, p95 TTFT 448.6 ms, p95 TPOT 13.83 ms; <=10% spread).
+      At Spot ($0.8549/hr): $0.108/$0.216/$0.540 per 1M out GPU-only and $0.140/$0.280/$0.700 fully loaded
+      (1 GPU). At On-Demand ($1.2120/hr): $0.153/$0.306/$0.766 GPU-only and $0.185/$0.370/$0.926 fully loaded
+      (1 GPU) at 100%/50%/20% utilisation.
+    proof_label: open-benchmark
+    run_id:
+      - 20261229T081737Z-g52xl-shared-prefix-c32-t1
+      - 20261229T081945Z-g52xl-shared-prefix-c32-t2
+      - 20261229T082155Z-g52xl-shared-prefix-c32-t3
+    raw_file:
+      - bench/results/2026-12-29/20261229T081737Z-g52xl-shared-prefix-c32-t1.json
+      - bench/results/2026-12-29/20261229T081945Z-g52xl-shared-prefix-c32-t2.json
+      - bench/results/2026-12-29/20261229T082155Z-g52xl-shared-prefix-c32-t3.json
+    verified_at: "2026-12-29"
+
+  - id: CLAIM-005
+    claim: >-
+      Benchmark #0 closed-loop g5.2xlarge (actual cap: on-demand after Spot failover, Qwen2.5-1.5B-Instruct)
+      long-context (2048/256, p95 TTFT<=2000ms, TPOT<=100ms) peaks at c=32 with 4.71 rps median goodput
+      (1,204.9 goodput out tok/s, p95 TTFT 1,552.1 ms, p95 TPOT 24.46 ms; <=10% spread).
+      At Spot ($0.8549/hr): $0.197/$0.394/$0.985 per 1M out GPU-only and $0.255/$0.511/$1.277 fully loaded
+      (1 GPU). At On-Demand ($1.2120/hr): $0.279/$0.559/$1.397 GPU-only and $0.338/$0.676/$1.689 fully loaded
+      (1 GPU) at 100%/50%/20% utilisation.
+    proof_label: open-benchmark
+    run_id:
+      - 20261229T091120Z-g52xl-long-context-c32-t1
+      - 20261229T091447Z-g52xl-long-context-c32-t2
+      - 20261229T091816Z-g52xl-long-context-c32-t3
+    raw_file:
+      - bench/results/2026-12-29/20261229T091120Z-g52xl-long-context-c32-t1.json
+      - bench/results/2026-12-29/20261229T091447Z-g52xl-long-context-c32-t2.json
+      - bench/results/2026-12-29/20261229T091816Z-g52xl-long-context-c32-t3.json
+    verified_at: "2026-12-29"
+
+  - id: CLAIM-006
+    claim: >-
+      Benchmark #0 closed-loop g6.2xlarge (1x NVIDIA L4, actual cap: spot, Qwen2.5-1.5B-Instruct)
+      short-chat (128/128, p95 TTFT<=500ms, TPOT<=30ms) peaks at c=64 with 22.85 rps median goodput
+      (2,925.2 goodput out tok/s, p95 TTFT 464.6 ms, p95 TPOT 20.77 ms; <=10% spread).
+      At Spot ($0.7240/hr): $0.069/$0.138/$0.344 per 1M out GPU-only and $0.093/$0.186/$0.464 fully loaded
+      (1 GPU). At On-Demand ($0.9776/hr): $0.093/$0.186/$0.464 GPU-only and $0.117/$0.234/$0.584 fully loaded
+      (1 GPU) at 100%/50%/20% utilisation.
+    proof_label: open-benchmark
+    run_id:
+      - 20261229T111924Z-g62xl-short-chat-c64-t1
+      - 20261229T112106Z-g62xl-short-chat-c64-t2
+      - 20261229T112248Z-g62xl-short-chat-c64-t3
+    raw_file:
+      - bench/results/2026-12-29/20261229T111924Z-g62xl-short-chat-c64-t1.json
+      - bench/results/2026-12-29/20261229T112106Z-g62xl-short-chat-c64-t2.json
+      - bench/results/2026-12-29/20261229T112248Z-g62xl-short-chat-c64-t3.json
+    verified_at: "2026-12-29"
+
+  - id: CLAIM-007
+    claim: >-
+      Benchmark #0 closed-loop g6.2xlarge (1x NVIDIA L4, actual cap: spot, Qwen2.5-1.5B-Instruct)
+      shared-prefix (1024+256/128, p95 TTFT<=500ms, TPOT<=30ms) peaks at c=16 with 7.30 rps median goodput
+      (934.9 goodput out tok/s, p95 TTFT 272.2 ms, p95 TPOT 16.75 ms; <=10% spread; c=32 reached 510.7 ms TTFT).
+      At Spot ($0.7240/hr): $0.215/$0.430/$1.076 per 1M out GPU-only and $0.290/$0.581/$1.452 fully loaded
+      (1 GPU). At On-Demand ($0.9776/hr): $0.290/$0.581/$1.452 GPU-only and $0.366/$0.731/$1.828 fully loaded
+      (1 GPU) at 100%/50%/20% utilisation.
+    proof_label: open-benchmark
+    run_id:
+      - 20261229T114915Z-g62xl-shared-prefix-c16-t1
+      - 20261229T115145Z-g62xl-shared-prefix-c16-t2
+      - 20261229T115413Z-g62xl-shared-prefix-c16-t3
+    raw_file:
+      - bench/results/2026-12-29/20261229T114915Z-g62xl-shared-prefix-c16-t1.json
+      - bench/results/2026-12-29/20261229T115145Z-g62xl-shared-prefix-c16-t2.json
+      - bench/results/2026-12-29/20261229T115413Z-g62xl-shared-prefix-c16-t3.json
+    verified_at: "2026-12-29"
+
+  - id: CLAIM-008
+    claim: >-
+      Benchmark #0 closed-loop g6.2xlarge (1x NVIDIA L4, actual cap: spot, Qwen2.5-1.5B-Instruct)
+      long-context (2048/256, p95 TTFT<=2000ms, TPOT<=100ms) peaks at c=32 with 3.06 rps median goodput
+      (783.5 goodput out tok/s, p95 TTFT 1,858.8 ms, p95 TPOT 37.20 ms; <=10% spread).
+      At Spot ($0.7240/hr): $0.257/$0.513/$1.283 per 1M out GPU-only and $0.346/$0.693/$1.732 fully loaded
+      (1 GPU). At On-Demand ($0.9776/hr): $0.347/$0.693/$1.733 GPU-only and $0.436/$0.873/$2.182 fully loaded
+      (1 GPU) at 100%/50%/20% utilisation.
+    proof_label: open-benchmark
+    run_id:
+      - 20261229T125052Z-g62xl-long-context-c32-t1
+      - 20261229T125550Z-g62xl-long-context-c32-t2
+      - 20261229T130053Z-g62xl-long-context-c32-t3
+    raw_file:
+      - bench/results/2026-12-29/20261229T125052Z-g62xl-long-context-c32-t1.json
+      - bench/results/2026-12-29/20261229T125550Z-g62xl-long-context-c32-t2.json
+      - bench/results/2026-12-29/20261229T130053Z-g62xl-long-context-c32-t3.json
+    verified_at: "2026-12-29"
+
+  - id: CLAIM-009
+    claim: >-
+      Benchmark #0 open-loop Poisson (burstiness=1.0) g5.2xlarge (actual cap: on-demand, Qwen2.5-1.5B-Instruct)
+      short-chat at 32 rps achieves 30.34 rps median goodput (3,883.2 goodput out tok/s, p95 TTFT 75.8 ms,
+      p95 TPOT 15.74 ms). At Spot ($0.8549/hr): $0.061/$0.122/$0.306 GPU-only and $0.079/$0.159/$0.396
+      fully loaded (1 GPU). At On-Demand ($1.2120/hr): $0.087/$0.173/$0.433 GPU-only and
+      $0.105/$0.210/$0.524 fully loaded (1 GPU) at 100%/50%/20% utilisation.
+    proof_label: open-benchmark
+    run_id:
+      - 20261229T095319Z-g52xl-short-chat-r32p0-t1
+      - 20261229T095441Z-g52xl-short-chat-r32p0-t2
+      - 20261229T095611Z-g52xl-short-chat-r32p0-t3
+    raw_file:
+      - bench/results/2026-12-29/20261229T095319Z-g52xl-short-chat-r32p0-t1.json
+      - bench/results/2026-12-29/20261229T095441Z-g52xl-short-chat-r32p0-t2.json
+      - bench/results/2026-12-29/20261229T095611Z-g52xl-short-chat-r32p0-t3.json
+    verified_at: "2026-12-29"
+
+  - id: CLAIM-010
+    claim: >-
+      Benchmark #0 open-loop Poisson (burstiness=1.0) g5.2xlarge (actual cap: on-demand, Qwen2.5-1.5B-Instruct)
+      shared-prefix at 14 rps achieves 13.88 rps median goodput (1,776.2 goodput out tok/s, p95 TTFT 104.0 ms,
+      p95 TPOT 17.67 ms). At Spot ($0.8549/hr): $0.134/$0.267/$0.668 GPU-only and $0.173/$0.347/$0.866
+      fully loaded (1 GPU). At On-Demand ($1.2120/hr): $0.190/$0.379/$0.948 GPU-only and
+      $0.229/$0.458/$1.146 fully loaded (1 GPU) at 100%/50%/20% utilisation.
+    proof_label: open-benchmark
+    run_id:
+      - 20261229T100615Z-g52xl-shared-prefix-r14p0-t1
+      - 20261229T100739Z-g52xl-shared-prefix-r14p0-t2
+      - 20261229T100908Z-g52xl-shared-prefix-r14p0-t3
+    raw_file:
+      - bench/results/2026-12-29/20261229T100615Z-g52xl-shared-prefix-r14p0-t1.json
+      - bench/results/2026-12-29/20261229T100739Z-g52xl-shared-prefix-r14p0-t2.json
+      - bench/results/2026-12-29/20261229T100908Z-g52xl-shared-prefix-r14p0-t3.json
+    verified_at: "2026-12-29"
+
+  - id: CLAIM-011
+    claim: >-
+      Benchmark #0 open-loop Poisson (burstiness=1.0) g5.2xlarge (actual cap: on-demand, Qwen2.5-1.5B-Instruct)
+      long-context at 5 rps achieves 4.55 rps median goodput (1,165.9 goodput out tok/s, p95 TTFT 591.4 ms,
+      p95 TPOT 55.33 ms). At Spot ($0.8549/hr): $0.204/$0.407/$1.018 GPU-only and $0.264/$0.528/$1.320
+      fully loaded (1 GPU). At On-Demand ($1.2120/hr): $0.289/$0.578/$1.444 GPU-only and
+      $0.349/$0.698/$1.745 fully loaded (1 GPU) at 100%/50%/20% utilisation.
+    proof_label: open-benchmark
+    run_id:
+      - 20261229T102604Z-g52xl-long-context-r5p0-t1
+      - 20261229T102733Z-g52xl-long-context-r5p0-t2
+      - 20261229T102906Z-g52xl-long-context-r5p0-t3
+    raw_file:
+      - bench/results/2026-12-29/20261229T102604Z-g52xl-long-context-r5p0-t1.json
+      - bench/results/2026-12-29/20261229T102733Z-g52xl-long-context-r5p0-t2.json
+      - bench/results/2026-12-29/20261229T102906Z-g52xl-long-context-r5p0-t3.json
+    verified_at: "2026-12-29"
+
+  - id: CLAIM-012
+    claim: >-
+      Benchmark #0 open-loop Poisson (burstiness=1.0) g6.2xlarge (actual cap: spot, Qwen2.5-1.5B-Instruct)
+      short-chat at 28 rps achieves 26.16 rps median goodput (3,348.4 goodput out tok/s, p95 TTFT 100.2 ms,
+      p95 TPOT 25.58 ms). At Spot ($0.7240/hr): $0.060/$0.120/$0.300 GPU-only and $0.081/$0.162/$0.405
+      fully loaded (1 GPU). At On-Demand ($0.9776/hr): $0.081/$0.162/$0.405 GPU-only and
+      $0.102/$0.204/$0.511 fully loaded (1 GPU) at 100%/50%/20% utilisation.
+    proof_label: open-benchmark
+    run_id:
+      - 20261229T133845Z-g62xl-short-chat-r28p0-t1
+      - 20261229T134012Z-g62xl-short-chat-r28p0-t2
+      - 20261229T134150Z-g62xl-short-chat-r28p0-t3
+    raw_file:
+      - bench/results/2026-12-29/20261229T133845Z-g62xl-short-chat-r28p0-t1.json
+      - bench/results/2026-12-29/20261229T134012Z-g62xl-short-chat-r28p0-t2.json
+      - bench/results/2026-12-29/20261229T134150Z-g62xl-short-chat-r28p0-t3.json
+    verified_at: "2026-12-29"
+
+  - id: CLAIM-013
+    claim: >-
+      Benchmark #0 open-loop Poisson (burstiness=1.0) g6.2xlarge (actual cap: spot, Qwen2.5-1.5B-Instruct)
+      shared-prefix at 13 rps achieves 12.11 rps median goodput (1,550.6 goodput out tok/s, p95 TTFT 145.9 ms,
+      p95 TPOT 29.16 ms). At Spot ($0.7240/hr): $0.130/$0.259/$0.648 GPU-only and $0.175/$0.350/$0.875
+      fully loaded (1 GPU). At On-Demand ($0.9776/hr): $0.175/$0.350/$0.876 GPU-only and
+      $0.220/$0.441/$1.102 fully loaded (1 GPU) at 100%/50%/20% utilisation.
+    proof_label: open-benchmark
+    run_id:
+      - 20261229T135352Z-g62xl-shared-prefix-r13p0-t1
+      - 20261229T135536Z-g62xl-shared-prefix-r13p0-t2
+      - 20261229T135715Z-g62xl-shared-prefix-r13p0-t3
+    raw_file:
+      - bench/results/2026-12-29/20261229T135352Z-g62xl-shared-prefix-r13p0-t1.json
+      - bench/results/2026-12-29/20261229T135536Z-g62xl-shared-prefix-r13p0-t2.json
+      - bench/results/2026-12-29/20261229T135715Z-g62xl-shared-prefix-r13p0-t3.json
+    verified_at: "2026-12-29"
+
+  - id: CLAIM-014
+    claim: >-
+      Benchmark #0 open-loop Poisson (burstiness=1.0) g6.2xlarge (actual cap: spot, Qwen2.5-1.5B-Instruct)
+      long-context at 2 rps achieves 1.83 rps median goodput (469.4 goodput out tok/s, p95 TTFT 290.0 ms,
+      p95 TPOT 26.08 ms). At Spot ($0.7240/hr): $0.428/$0.857/$2.142 GPU-only and $0.578/$1.157/$2.892
+      fully loaded (1 GPU). At On-Demand ($0.9776/hr): $0.579/$1.157/$2.893 GPU-only and
+      $0.728/$1.457/$3.642 fully loaded (1 GPU) at 100%/50%/20% utilisation.
+    proof_label: open-benchmark
+    run_id:
+      - 20261229T140214Z-g62xl-long-context-r2p0-t1
+      - 20261229T140341Z-g62xl-long-context-r2p0-t2
+      - 20261229T140535Z-g62xl-long-context-r2p0-t3
+    raw_file:
+      - bench/results/2026-12-29/20261229T140214Z-g62xl-long-context-r2p0-t1.json
+      - bench/results/2026-12-29/20261229T140341Z-g62xl-long-context-r2p0-t2.json
+      - bench/results/2026-12-29/20261229T140535Z-g62xl-long-context-r2p0-t3.json
+    verified_at: "2026-12-29"
+
+  - id: CLAIM-015
+    claim: >-
+      Live AWS Spot interruption recorded during Benchmark #0 (1 interruption, 1 MaxSpotInstanceCountExceeded
+      capacity failure on replacement Spot attempt while the dying 8-vCPU node drained, 8.30 minutes redone):
+      g5.2xlarge Spot in us-east-1a interrupted after 23.5 min and Karpenter auto-failed over to On-Demand in
+      us-east-1b in 11 s; g6.2xlarge Spot in us-east-1b ran 3h 37m with 0 interruptions.
+    proof_label: open-benchmark
+    run_id: 20261229T062240Z-g52xl-short-chat-c16-t3
+    raw_file: bench/results/2026-12-29/20261229T062240Z-g52xl-short-chat-c16-t3.json
+    verified_at: "2026-12-29"

@@ -80,7 +80,10 @@ def test_aggregate_median_minmax_headline_and_rerun_detection():
         results_rel_dir="bench/results/2026-12-29",
     )
     assert "GPU only" in md
-    assert "Fully loaded" in md
+    assert "Fully loaded (1 GPU)" in md
+    assert "| Spot |" in md
+    assert "| On-Demand |" in md
+    assert "## 1A. Closed-Loop Headline" in md
     assert "`c=64`" in md
     assert "**YES**" in md
 

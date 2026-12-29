@@ -142,6 +142,7 @@ def aggregate_runs(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "instance_type": inst,
                 "model_id": model,
                 "workload": wl,
+                "output_tokens": int(ok_trials[0]["workload"]["output_tokens"]),
                 "load_mode": mode,
                 "load_setting": load_str,
                 "capacity_types": cap_types,
@@ -168,15 +169,27 @@ def aggregate_runs(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return summaries
 
 
-def find_headline_operating_points(summaries: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Return the highest SLA-compliant goodput operating point per (instance_type, model_id, workload)."""
-    best: dict[tuple[str, str, str], dict[str, Any]] = {}
+def find_headline_operating_points(
+    summaries: list[dict[str, Any]],
+    *,
+    load_mode: str | None = None,
+) -> list[dict[str, Any]]:
+    """Return the highest SLA-compliant goodput operating point per (instance_type, model_id, workload, load_mode).
+
+    When ``load_mode`` is provided, only settings matching that mode are considered so closed-loop
+    and open-loop results are never mixed in a single headline table.
+    """
+    best: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     for row in summaries:
         if not row.get("meets_p95_targets") or row.get("ok_count", 0) == 0:
             continue
-        k = (row["instance_type"], row["model_id"], row["workload"])
+        if load_mode is not None and row["load_mode"] != load_mode:
+            continue
+        k = (row["instance_type"], row["model_id"], row["workload"], row["load_mode"])
         prev = best.get(k)
-        if prev is None or float(row["output_tok_s"]["median"]) > float(prev["output_tok_s"]["median"]):
+        if prev is None or float(row["request_goodput_rps"]["median"]) > float(
+            prev["request_goodput_rps"]["median"]
+        ):
             best[k] = row
     return [best[k] for k in sorted(best)]
 
@@ -185,54 +198,93 @@ def _fmt_med_range(stat: dict[str, float | bool], decimals: int = 1) -> str:
     return f"{stat['median']:.{decimals}f} ({stat['min']:.{decimals}f}–{stat['max']:.{decimals}f})"
 
 
+def _render_headline_table(
+    *,
+    headlines: list[dict[str, Any]],
+    overhead: ClusterOverhead,
+) -> list[str]:
+    table_lines: list[str] = [
+        (
+            "| Instance | Workload | Best SLA Setting | Actual Cap | Price Basis | Hourly | "
+            "Goodput Out Tok/s | Goodput rps | Line | $/1M Out @100% / @50% / @20% | Cost/Req @100% / @50% / @20% |"
+        ),
+        "| --- | --- | --- | --- | --- | ---: | ---: | ---: | --- | ---: | ---: |",
+    ]
+    for row in headlines:
+        actual_cap = row["capacity_types"][0] if len(row["capacity_types"]) == 1 else "/".join(row["capacity_types"])
+        good_rps = float(row["request_goodput_rps"]["median"])
+        good_out_tok_s = good_rps * float(row["output_tokens"])
+        price_bases = (
+            ("Spot", float(row["spot_price_median_usd_hr"])),
+            ("On-Demand", float(row["on_demand_price_usd_hr"])),
+        )
+        for price_label, gpu_hr in price_bases:
+            full_hr = gpu_hr + overhead.total_usd_hr
+            for line_label, hr in (("GPU only", gpu_hr), ("Fully loaded (1 GPU)", full_hr)):
+                c1m = " / ".join(
+                    f"${cost_per_1m_output_tokens(hr, good_out_tok_s, u):.3f}" for u in DEFAULT_UTILISATIONS
+                )
+                cpr = " / ".join(
+                    f"${cost_per_request(hr, good_rps, u):.6f}" for u in DEFAULT_UTILISATIONS
+                )
+                table_lines.append(
+                    f"| `{row['instance_type']}` | `{row['workload']}` | `{row['load_setting']}` | {actual_cap} | "
+                    f"{price_label} | ${hr:.4f}/hr | {good_out_tok_s:.1f} | {good_rps:.2f} | {line_label} | {c1m} | {cpr} |"
+                )
+    return table_lines
+
+
 def render_benchmark_markdown(
     *,
     title: str,
     summaries: list[dict[str, Any]],
     results_rel_dir: str,
     overhead: ClusterOverhead = DEFAULT_OVERHEAD,
+    all_records: list[dict[str, Any]] | None = None,
 ) -> str:
     lines: list[str] = [
         f"# {title}",
         "",
         f"> Raw immutable JSON files: `{results_rel_dir}/` (checksummed in `bench/results/MANIFEST.sha256`).",
         "> Every setting is reported as **median (min–max)** across its 3 trials — never an average of p95s.",
-        "",
-        "## 1. Headline Cost at Highest SLA-Compliant Goodput",
-        "",
+        "> Cost inputs use **goodput at the p95 latency targets** (never raw throughput).",
         (
-            "Two lines per operating point — **GPU only** and **Fully loaded** "
-            f"(GPU + `${overhead.total_usd_hr:.4f}/hr` EKS/system/NAT/EBS/transfer overhead) — "
-            "at **100%**, **50%**, and **20%** utilisation using actual day-of-run price "
-            "(`spot` when filled on spot, else `on-demand`)."
+            f"> Fixed non-GPU cluster overhead (`${overhead.total_usd_hr:.4f}/hr`: EKS control plane "
+            f"`${overhead.eks_control_plane_usd_hr:.4f}` + 2x `t3.medium` system nodes "
+            f"`${overhead.system_nodes_usd_hr:.4f}` + NAT gateway `${overhead.nat_gateway_usd_hr:.4f}` "
+            f"+ EBS `${overhead.ebs_usd_hr:.4f}` + transfer `${overhead.data_transfer_usd_hr:.4f}`) "
+            "is **charged in full to one GPU** (single-GPU cluster baseline; multi-GPU deployments amortize this fixed cost across `N` GPUs)."
+        ),
+        (
+            "> Closed-loop and open-loop Poisson results are reported in **separate tables** (never mixed in one 'best' row). "
+            "Each instance is evaluated at **both its recorded day-of-run Spot price and On-Demand price**, with `Actual Cap` noting which purchase type ran on AWS."
         ),
         "",
-        (
-            "| Instance | Workload | Best SLA Setting | Cap | Hourly Basis | Peak Out Tok/s (Med) | "
-            "Peak Goodput rps (Med) | Line | $/1M Out @100% / @50% / @20% | Cost/Req @100% / @50% / @20% |"
-        ),
-        "| --- | --- | --- | --- | ---: | ---: | ---: | --- | ---: | ---: |",
     ]
 
-    headlines = find_headline_operating_points(summaries)
-    for row in headlines:
-        used_cap = row["capacity_types"][0] if len(row["capacity_types"]) == 1 else "/".join(row["capacity_types"])
-        gpu_hr = row["spot_price_median_usd_hr"] if used_cap == "spot" else row["on_demand_price_usd_hr"]
-        full_hr = gpu_hr + overhead.total_usd_hr
-        out_tok_s = float(row["output_tok_s"]["median"])
-        good_rps = float(row["request_throughput_rps"]["median"])
+    closed_headlines = find_headline_operating_points(summaries, load_mode="closed_loop")
+    open_headlines = find_headline_operating_points(summaries, load_mode="open_loop_poisson")
 
-        for line_label, hr in (("GPU only", gpu_hr), ("Fully loaded", full_hr)):
-            c1m = " / ".join(
-                f"${cost_per_1m_output_tokens(hr, out_tok_s, u):.3f}" for u in DEFAULT_UTILISATIONS
-            )
-            cpr = " / ".join(
-                f"${cost_per_request(hr, good_rps, u):.6f}" for u in DEFAULT_UTILISATIONS
-            )
-            lines.append(
-                f"| `{row['instance_type']}` | `{row['workload']}` | `{row['load_setting']}` | {used_cap} | "
-                f"${hr:.4f}/hr | {out_tok_s:.1f} | {good_rps:.2f} | {line_label} | {c1m} | {cpr} |"
-            )
+    lines.extend(
+        [
+            "## 1A. Closed-Loop Headline Cost at Highest SLA-Compliant Goodput (`closed_loop`)",
+            "",
+        ]
+    )
+    if closed_headlines:
+        lines.extend(_render_headline_table(headlines=closed_headlines, overhead=overhead))
+    else:
+        lines.append("_No SLA-compliant closed-loop settings recorded._")
+
+    if open_headlines:
+        lines.extend(
+            [
+                "",
+                "## 1B. Open-Loop Poisson Headline Cost at Highest SLA-Compliant Goodput (`open_loop_poisson`, `burstiness=1.0`)",
+                "",
+            ]
+        )
+        lines.extend(_render_headline_table(headlines=open_headlines, overhead=overhead))
 
     lines.extend(
         [
@@ -264,6 +316,53 @@ def render_benchmark_markdown(
             f"{sla} | {rerun} | {row['spot_interruptions']} / {row['spot_ice_failures']} |"
         )
     lines.append("")
+
+    if all_records is not None:
+        total_int = sum(r["spot_events"]["interruptions"] for r in all_records)
+        total_ice = sum(r["spot_events"]["insufficient_capacity_failures"] for r in all_records)
+        total_redone = sum(r["spot_events"]["minutes_of_work_redone"] for r in all_records)
+        flagged = [
+            r
+            for r in all_records
+            if r["outcome"] != "ok"
+            or r.get("superseded_by")
+            or r["spot_events"]["interruptions"] > 0
+            or r["spot_events"]["insufficient_capacity_failures"] > 0
+        ]
+        lines.extend(
+            [
+                "## 3. Spot Events & Superseded / Interrupted Audit Log",
+                "",
+                (
+                    f"- **Total raw JSON files recorded:** {len(all_records)} "
+                    f"(active in tables above: {sum(1 for r in all_records if not r.get('superseded_by'))}, "
+                    f"superseded: {sum(1 for r in all_records if r.get('superseded_by'))})"
+                ),
+                f"- **Spot interruptions:** {total_int}",
+                f"- **Spot insufficient-capacity / quota launch failures:** {total_ice}",
+                f"- **Minutes of benchmark work redone:** {total_redone:.2f} min",
+                "",
+            ]
+        )
+        if flagged:
+            lines.extend(
+                [
+                    "| Run ID | Instance | Cap | Outcome | Superseded By | Spot Int / ICE / Redone (min) | Notes |",
+                    "| --- | --- | --- | --- | --- | :---: | --- |",
+                ]
+            )
+            for r in flagged:
+                se = r["spot_events"]
+                note = (r.get("failure_reason") or "Superseded by clean 3-trial rerun").replace("|", "/")
+                sup = f"`{r['superseded_by']}`" if r.get("superseded_by") else "—"
+                lines.append(
+                    f"| `{r['run_id']}` | `{r['provenance']['instance_type']}` | "
+                    f"{r['provenance']['capacity_type']} | `{r['outcome']}` | {sup} | "
+                    f"{se['interruptions']} / {se['insufficient_capacity_failures']} / "
+                    f"{se['minutes_of_work_redone']:.2f} | {note} |"
+                )
+            lines.append("")
+
     return "\n".join(lines)
 
 
@@ -303,7 +402,12 @@ def main(argv: list[str] | None = None) -> int:
     summaries = aggregate_runs(records)
 
     rel_dir = res_dir.relative_to(ROOT_DIR).as_posix()
-    md = render_benchmark_markdown(title=args.title, summaries=summaries, results_rel_dir=rel_dir)
+    md = render_benchmark_markdown(
+        title=args.title,
+        summaries=summaries,
+        results_rel_dir=rel_dir,
+        all_records=records,
+    )
 
     if args.out_md is not None:
         out_md = args.out_md if args.out_md.is_absolute() else (ROOT_DIR / args.out_md)

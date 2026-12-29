@@ -116,4 +116,5 @@ bench: ## Run vLLM serving benchmark harness (workloads 128/128, 2k/256, shared-
 		$(if $(CLIENT_PLACEMENT),--client-placement "$(CLIENT_PLACEMENT)",) \
 		$(if $(CLIENT_IMAGE),--client-image "$(CLIENT_IMAGE)",) \
 		$(if $(IMAGE_REPO),--image-repo "$(IMAGE_REPO)",) \
+		$(if $(FORCE_RESTART_FIRST),--force-restart-first,) \
 		$(if $(UNINSTALL_AFTER),--uninstall-after,)
