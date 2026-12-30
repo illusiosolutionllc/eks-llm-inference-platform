@@ -30,10 +30,10 @@ Tags: Project=eks-llm-inference-platform, Owner=illusio, ManagedBy=terraform (ka
 
 1. VPC (3 AZs) with 1 NAT Gateway + 1 Elastic IP
 2. Amazon EKS control plane (Kubernetes 1.36) + CloudWatch log group (7-day retention)
-3. EKS managed node group 'system': 2x t3.medium (ON_DEMAND, 30 GiB gp3 root volumes)
-4. Karpenter SQS interruption queue + EventBridge rules + IAM roles + Pod Identity association
+3. EKS managed node group 'system': 2x t3.medium (ON_DEMAND, 50 GiB gp3 root volumes) + aws-ebs-csi-driver addon
+4. Karpenter SQS interruption queue + EventBridge rules + IAM roles + Pod Identity associations (Karpenter, EBS CSI, LiteLLM Bedrock single-model)
 5. Karpenter controller (Helm oci://public.ecr.aws/karpenter/karpenter:${KARPENTER_CHART_VERSION}) on system nodes
-6. Karpenter EC2NodeClass 'gpu' + NodePool 'gpu-spot' (SPOT ONLY: g5.xlarge/g6.xlarge, limits.cpu=8; 0 GPU nodes until a GPU pod schedules)
+6. Karpenter EC2NodeClass 'gpu' + NodePool 'gpu-spot' (spot-first with on-demand fallback, limits.cpu=8; 0 GPU nodes until a GPU pod schedules)
 7. NVIDIA Kubernetes Device Plugin (Helm nvdp/nvidia-device-plugin:${NVIDIA_DEVICE_PLUGIN_VERSION}) targeting GPU nodes
 ======================================================
 EOF

@@ -87,3 +87,21 @@ variable "enable_kms_encryption" {
   type        = bool
   default     = false
 }
+
+variable "gateway_namespace" {
+  description = "Kubernetes namespace hosting the LiteLLM gateway (must match the Pod Identity association)."
+  type        = string
+  default     = "gateway"
+}
+
+variable "gateway_service_account" {
+  description = "Kubernetes ServiceAccount used by the LiteLLM gateway pod."
+  type        = string
+  default     = "litellm"
+}
+
+variable "bedrock_model_id" {
+  description = "Single small Amazon Bedrock foundation model ID the LiteLLM gateway IAM role is permitted to invoke."
+  type        = string
+  default     = "amazon.nova-micro-v1:0"
+}

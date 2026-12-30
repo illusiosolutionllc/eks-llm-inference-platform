@@ -47,3 +47,23 @@ output "karpenter_node_iam_role_name" {
   description = "IAM role name assigned to Karpenter-launched EC2 nodes (referenced by EC2NodeClass spec.role)."
   value       = module.karpenter.node_iam_role_name
 }
+
+output "gateway_namespace" {
+  description = "Kubernetes namespace bound to the LiteLLM Bedrock Pod Identity role."
+  value       = var.gateway_namespace
+}
+
+output "gateway_service_account" {
+  description = "Kubernetes ServiceAccount bound to the LiteLLM Bedrock Pod Identity role."
+  value       = var.gateway_service_account
+}
+
+output "bedrock_model_id" {
+  description = "Amazon Bedrock foundation model ID permitted for the LiteLLM gateway."
+  value       = var.bedrock_model_id
+}
+
+output "gateway_bedrock_iam_role_name" {
+  description = "IAM role name bound to the LiteLLM gateway ServiceAccount via EKS Pod Identity."
+  value       = aws_iam_role.litellm_bedrock.name
+}

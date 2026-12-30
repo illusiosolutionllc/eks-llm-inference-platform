@@ -8,6 +8,8 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 KARPENTER_CHART_VERSION="1.15.4"
 NVIDIA_DEVICE_PLUGIN_VERSION="0.20.2"
+KPS_CHART_VERSION="96.13.1"
+DCGM_EXPORTER_VERSION="4.10.0"
 
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/k8s-validate-XXXXXX")"
 cleanup() {
@@ -27,9 +29,14 @@ import os
 import sys
 import yaml
 
+class _CRDLoader(yaml.SafeLoader):
+    pass
+
+_CRDLoader.add_constructor("tag:yaml.org,2002:value", yaml.SafeLoader.construct_yaml_str)
+
 crd_path, out_dir = sys.argv[1], sys.argv[2]
 with open(crd_path, "r", encoding="utf-8") as fh:
-    docs = [d for d in yaml.safe_load_all(fh) if d]
+    docs = [d for d in yaml.load_all(fh, Loader=_CRDLoader) if d]
 
 for doc in docs:
     if doc.get("kind") != "CustomResourceDefinition":
@@ -113,18 +120,102 @@ kubeconform -strict -summary \
   "$TMP_DIR/vllm-g6xl-1.5b.yaml" \
   "$TMP_DIR/vllm-g6xl-3b.yaml"
 
-echo "--> Checking hard platform policy invariants (spot-first, <=8 vCPUs, tags, digest pinning)..."
+echo "--> Validating LiteLLM gateway & Postgres manifests with kubeconform..."
+kubeconform -strict -summary \
+  -schema-location default \
+  "$ROOT_DIR/platform/addons/gateway/storageclass-gp3.yaml" \
+  "$ROOT_DIR/platform/addons/gateway/namespace.yaml" \
+  "$ROOT_DIR/platform/addons/gateway/postgres.yaml" \
+  "$ROOT_DIR/platform/addons/gateway/litellm.yaml"
+
+echo "--> Extracting Prometheus Operator CRDs from kube-prometheus-stack ${KPS_CHART_VERSION}..."
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts >/dev/null 2>&1 || true
+helm repo add gpu-helm-charts https://nvidia.github.io/dcgm-exporter/helm-charts >/dev/null 2>&1 || true
+helm show crds prometheus-community/kube-prometheus-stack --version "$KPS_CHART_VERSION" > "$TMP_DIR/prom-crds.yaml"
+uv run --no-project --with pyyaml python - "$TMP_DIR/prom-crds.yaml" "$SCHEMA_DIR" <<'PY'
+import json
+import os
+import sys
+import yaml
+
+class _CRDLoader(yaml.SafeLoader):
+    pass
+
+_CRDLoader.add_constructor("tag:yaml.org,2002:value", yaml.SafeLoader.construct_yaml_str)
+
+crd_path, out_dir = sys.argv[1], sys.argv[2]
+with open(crd_path, "r", encoding="utf-8") as fh:
+    docs = [d for d in yaml.load_all(fh, Loader=_CRDLoader) if d]
+
+for doc in docs:
+    if doc.get("kind") != "CustomResourceDefinition":
+        continue
+    group = doc["spec"]["group"]
+    kind = doc["spec"]["names"]["kind"].lower()
+    for version in doc["spec"]["versions"]:
+        ver = version["name"]
+        schema = version["schema"]["openAPIV3Schema"]
+        dest = os.path.join(out_dir, f"{kind}_{ver}.json")
+        with open(dest, "w", encoding="utf-8") as out:
+            json.dump(schema, out)
+        dest_group = os.path.join(out_dir, f"{group}_{kind}_{ver}.json")
+        with open(dest_group, "w", encoding="utf-8") as out:
+            json.dump(schema, out)
+PY
+
+echo "--> Rendering & validating kube-prometheus-stack ${KPS_CHART_VERSION}, DCGM exporter ${DCGM_EXPORTER_VERSION}, and ServiceMonitors..."
+helm template kube-prometheus-stack prometheus-community/kube-prometheus-stack \
+  --version "$KPS_CHART_VERSION" \
+  --namespace monitoring \
+  --values "$ROOT_DIR/platform/addons/monitoring/kube-prometheus-stack-values.yaml" \
+  > "$TMP_DIR/kps-rendered.yaml"
+
+helm template dcgm-exporter gpu-helm-charts/dcgm-exporter \
+  --version "$DCGM_EXPORTER_VERSION" \
+  --namespace monitoring \
+  --values "$ROOT_DIR/platform/addons/monitoring/dcgm-exporter-values.yaml" \
+  > "$TMP_DIR/dcgm-rendered.yaml"
+
+kubeconform -strict -summary \
+  -schema-location default \
+  -schema-location "${SCHEMA_DIR}/{{ .ResourceKind }}_{{ .ResourceAPIVersion }}.json" \
+  "$ROOT_DIR/platform/addons/monitoring/namespace.yaml" \
+  "$ROOT_DIR/platform/addons/monitoring/servicemonitors.yaml" \
+  "$TMP_DIR/dcgm-rendered.yaml" \
+  "$TMP_DIR/kps-rendered.yaml"
+
+echo "--> Checking hard platform policy invariants (spot-first, <=8 vCPUs, tags, digest pinning, DCGM & dashboard)..."
 uv run --no-project --with pyyaml python - \
   "$ROOT_DIR/platform/karpenter/nodepool-gpu-spot.yaml" \
   "$ROOT_DIR/platform/karpenter/ec2nodeclass-gpu.yaml" \
   "$ROOT_DIR/scripts/g0-gpu-smoke-test.yaml" \
   "$TMP_DIR/karpenter-rendered.yaml" \
   "$TMP_DIR/nvidia-dp-rendered.yaml" \
-  "$TMP_DIR/vllm-default.yaml" <<'PY'
+  "$TMP_DIR/vllm-default.yaml" \
+  "$ROOT_DIR/platform/addons/gateway/postgres.yaml" \
+  "$ROOT_DIR/platform/addons/gateway/litellm.yaml" \
+  "$TMP_DIR/dcgm-rendered.yaml" \
+  "$TMP_DIR/kps-rendered.yaml" \
+  "$ROOT_DIR/platform/addons/monitoring/dcgm-exporter-values.yaml" \
+  "$ROOT_DIR/platform/addons/monitoring/dashboards/eks-llm-platform-overview.json" <<'PY'
+import json
 import sys
 import yaml
 
-np_path, nc_path, smoke_path, karpenter_rendered, nvdp_rendered, vllm_rendered = sys.argv[1:7]
+(
+    np_path,
+    nc_path,
+    smoke_path,
+    karpenter_rendered,
+    nvdp_rendered,
+    vllm_rendered,
+    pg_path,
+    litellm_path,
+    dcgm_rendered,
+    kps_rendered,
+    dcgm_values_path,
+    dashboard_json_path,
+) = sys.argv[1:13]
 
 with open(np_path, encoding="utf-8") as fh:
     np = yaml.safe_load(fh)
@@ -167,19 +258,72 @@ def collect_images(path):
                 pod_spec = spec.get("template", {}).get("spec", {})
             elif doc.get("kind") == "Pod":
                 pod_spec = spec
+            elif doc.get("kind") == "Prometheus":
+                img = spec.get("image")
+                if img:
+                    imgs.append((path, doc.get("metadata", {}).get("name"), img))
+                continue
             else:
                 continue
             for section in ("initContainers", "containers"):
                 for c in pod_spec.get(section) or []:
                     imgs.append((path, doc.get("metadata", {}).get("name"), c["image"]))
+                    for arg in c.get("args") or []:
+                        if isinstance(arg, str) and arg.startswith("--prometheus-config-reloader="):
+                            imgs.append((path, f"{doc.get('metadata', {}).get('name')}:reloader", arg.split("=", 1)[1]))
     return imgs
 
-for manifest in (smoke_path, karpenter_rendered, nvdp_rendered, vllm_rendered):
+for manifest in (
+    smoke_path,
+    karpenter_rendered,
+    nvdp_rendered,
+    vllm_rendered,
+    pg_path,
+    litellm_path,
+    dcgm_rendered,
+    kps_rendered,
+):
     images = collect_images(manifest)
     assert images, f"Expected at least one container image in {manifest}"
     for path, name, img in images:
         assert "@sha256:" in img, f"Unpinned container image in {path} ({name}): {img}"
         print(f"    OK digest-pinned image: {img}")
+
+with open(dcgm_values_path, encoding="utf-8") as fh:
+    dcgm_vals = yaml.safe_load(fh)
+custom_csv = dcgm_vals.get("customMetrics", "")
+for required_counter in (
+    "DCGM_FI_PROF_SM_ACTIVE",
+    "DCGM_FI_PROF_PIPE_TENSOR_ACTIVE",
+    "DCGM_FI_PROF_DRAM_ACTIVE",
+    "DCGM_FI_DEV_POWER_USAGE",
+    "DCGM_FI_DEV_FB_USED",
+):
+    assert required_counter in custom_csv, f"DCGM customMetrics missing {required_counter}"
+sm_cfg = dcgm_vals.get("serviceMonitor", {})
+assert sm_cfg.get("scrapeTimeout") and sm_cfg.get("interval"), "DCGM serviceMonitor must set both interval and scrapeTimeout"
+assert int(str(sm_cfg["scrapeTimeout"]).rstrip("s")) < int(str(sm_cfg["interval"]).rstrip("s")), (
+    f"DCGM serviceMonitor scrapeTimeout ({sm_cfg['scrapeTimeout']}) must be < interval ({sm_cfg['interval']})"
+)
+
+with open(dashboard_json_path, encoding="utf-8") as fh:
+    dash_text = fh.read()
+dash = json.loads(dash_text)
+assert dash.get("uid") == "eks-llm-platform-overview" and len(dash.get("panels", [])) >= 10
+for required_expr in (
+    "DCGM_FI_PROF_SM_ACTIVE",
+    "DCGM_FI_PROF_PIPE_TENSOR_ACTIVE",
+    "DCGM_FI_PROF_DRAM_ACTIVE",
+    "DCGM_FI_DEV_POWER_USAGE",
+    "vllm:time_to_first_token_seconds_bucket",
+    "vllm:num_requests_waiting",
+    "vllm:num_requests_running",
+    "vllm:kv_cache_usage_perc",
+    "vllm:num_preemptions_total",
+    "vllm:prefix_cache_hits_total",
+    "LiteLLM_SpendLogs",
+):
+    assert required_expr in dash_text, f"Grafana dashboard JSON missing {required_expr}"
 
 print("All policy invariants passed.")
 PY

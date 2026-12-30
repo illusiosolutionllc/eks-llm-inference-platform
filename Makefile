@@ -5,7 +5,7 @@ TF_DIR := platform/terraform
 AWS_REGION ?= us-east-1
 CLUSTER_NAME ?= eks-llm-inference
 
-.PHONY: help plan up down leftovers kubeconfig lint gpu-smoke cold-start verify-chart bench
+.PHONY: help plan up down leftovers kubeconfig lint gpu-smoke cold-start verify-chart bench gateway-up monitoring-up demo-saas
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -38,10 +38,11 @@ lint: ## Run Terraform fmt/validate/tflint, kubeconform + policy checks, and git
 	tflint --chdir=$(TF_DIR)
 	@echo "==> Kubernetes & Karpenter manifest validation"
 	./scripts/validate-manifests.sh
-	@echo "==> Benchmark schema, slim client & costmodel tests + Python lint"
+	@echo "==> Benchmark schema, slim client, costmodel & demo-saas tests + Python lint"
 	uv run --no-project --with jsonschema --with rfc3339-validator --with pytest --with pyyaml --with ruff \
-		bash -c 'ruff check bench/harness costmodel && pytest -q bench/harness/ && python -c "import yaml; yaml.safe_load(open(\"bench/claims.yaml\"))"'
+		bash -c 'ruff check bench/harness costmodel demo-saas scripts/gateway-keys.py && pytest -q bench/harness/ && python -c "import yaml; yaml.safe_load(open(\"bench/claims.yaml\"))"'
 	uv run --project costmodel --with pytest pytest -q costmodel/tests
+	uv run --project demo-saas --with pytest pytest -q demo-saas/tests
 	@echo "==> Shell script lint (shellcheck)"
 	shellcheck scripts/*.sh
 	@echo "==> Secret scan (gitleaks)"
@@ -118,3 +119,19 @@ bench: ## Run vLLM serving benchmark harness (workloads 128/128, 2k/256, shared-
 		$(if $(IMAGE_REPO),--image-repo "$(IMAGE_REPO)",) \
 		$(if $(FORCE_RESTART_FIRST),--force-restart-first,) \
 		$(if $(UNINSTALL_AFTER),--uninstall-after,)
+
+gateway-up: ## Milestone 3.1: deploy digest-pinned LiteLLM gateway + Postgres (gp3 PVC) and provision feature keys
+	@./scripts/gateway-up.sh
+
+monitoring-up: ## Milestone 3.3: deploy kube-prometheus-stack, DCGM profiling exporter, ServiceMonitors, and Grafana dashboard
+	@./scripts/monitoring-up.sh
+
+demo-saas: ## Milestone 3.2: run synthetic DEMO SaaS traffic generator through LiteLLM gateway
+	@echo "=== Running synthetic DEMO SaaS workload (mode=$(or $(MODE),normal), requests=$(or $(REQUESTS),30)) ==="
+	@uv run --project demo-saas demo-saas \
+		--mode "$(or $(MODE),normal)" \
+		--requests "$(or $(REQUESTS),30)" \
+		--concurrency "$(or $(CONCURRENCY),4)" \
+		$(if $(BASE_URL),--base-url "$(BASE_URL)",) \
+		$(if $(DURATION_S),--duration-s "$(DURATION_S)",) \
+		$(if $(OUT_JSONL),--out-jsonl "$(OUT_JSONL)",)

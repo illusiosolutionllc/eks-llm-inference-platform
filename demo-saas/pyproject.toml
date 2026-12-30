@@ -1,0 +1,28 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "demo-saas"
+version = "0.1.0"
+description = "Synthetic DEMO SaaS AI traffic generator routing 3 features across 15 customers through LiteLLM."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+demo-saas = "demo_saas.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/demo_saas"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,61 @@
+# Pinned Helm chart: gpu-helm-charts/dcgm-exporter version 4.10.0
+# Runs ONLY on Karpenter GPU nodes and exposes NVIDIA DCGM profiling counters
+# (SM active, Tensor pipe active, DRAM active) alongside power and VRAM usage.
+
+image:
+  repository: nvcr.io/nvidia/k8s/dcgm-exporter
+  tag: "4.10.0"
+  digest: "sha256:6cb85cec88759cd5c71565db2dc9b77588ab3a43981bdc87ac5258589bdee1ed"
+  pullPolicy: IfNotPresent
+
+nodeSelector:
+  workload: gpu-inference
+
+tolerations:
+  - key: nvidia.com/gpu
+    operator: Exists
+    effect: NoSchedule
+
+securityContext:
+  runAsNonRoot: false
+  runAsUser: 0
+  capabilities:
+    add: ["SYS_ADMIN"]  # Required by DCGM for DCGM_FI_PROF_* profiling counters
+    drop: ["ALL"]
+  allowPrivilegeEscalation: false
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 1Gi
+
+# Custom counters CSV enabling profiling fields (SM, Tensor, DRAM active) plus power & VRAM.
+# DCGM_FI_DEV_GPU_UTIL alone cannot distinguish compute-bound from memory/host-starved GPUs.
+customMetrics: |
+  # Profiling utilization (0.0 - 1.0 ratio)
+  DCGM_FI_PROF_SM_ACTIVE, gauge, Ratio of time at least one warp was active on an SM.
+  DCGM_FI_PROF_SM_OCCUPANCY, gauge, Ratio of resident warps to maximum resident warps on an SM.
+  DCGM_FI_PROF_PIPE_TENSOR_ACTIVE, gauge, Ratio of cycles the tensor (HMMA) pipe is active.
+  DCGM_FI_PROF_DRAM_ACTIVE, gauge, Ratio of cycles the device memory interface is active sending or receiving data.
+  # Device utilization, power, thermal, and VRAM
+  DCGM_FI_DEV_GPU_UTIL, gauge, GPU utilization (in %).
+  DCGM_FI_DEV_MEM_COPY_UTIL, gauge, Memory utilization (in %).
+  DCGM_FI_DEV_POWER_USAGE, gauge, Power draw (in W).
+  DCGM_FI_DEV_GPU_TEMP, gauge, GPU temperature (in C).
+  DCGM_FI_DEV_FB_USED, gauge, Framebuffer memory used (in MiB).
+  DCGM_FI_DEV_FB_FREE, gauge, Framebuffer memory free (in MiB).
+  # PCIe & errors
+  DCGM_FI_PROF_PCIE_TX_BYTES, counter, Total bytes transmitted over PCIe.
+  DCGM_FI_PROF_PCIE_RX_BYTES, counter, Total bytes received over PCIe.
+  DCGM_FI_DEV_XID_ERRORS, gauge, Value of the last XID error encountered.
+
+serviceMonitor:
+  enabled: true
+  interval: 15s
+  scrapeTimeout: 10s
+  honorLabels: true
+  additionalLabels:
+    release: kube-prometheus-stack

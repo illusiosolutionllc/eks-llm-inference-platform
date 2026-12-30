@@ -56,20 +56,40 @@ if aws eks describe-cluster --region "$AWS_REGION" --name "$CLUSTER_NAME" >/dev/
   echo "--> Updating kubeconfig for cluster '${CLUSTER_NAME}'..."
   aws eks update-kubeconfig --region "$AWS_REGION" --name "$CLUSTER_NAME" >/dev/null
 
-  echo "--> Removing workload releases and test pods..."
+  echo "--> Removing workload releases, gateway, monitoring, and test pods..."
   kubectl delete pod gpu-smoke-test -n default --ignore-not-found --wait=false >/dev/null 2>&1 || true
   helm_uninstall_if_present vllm default
   helm_uninstall_if_present vllm inference
   helm_uninstall_if_present litellm gateway
+  kubectl delete -f "$ROOT_DIR/platform/addons/gateway/litellm.yaml" --ignore-not-found --timeout=2m >/dev/null 2>&1 || true
+  kubectl delete -f "$ROOT_DIR/platform/addons/gateway/postgres.yaml" --ignore-not-found --timeout=2m >/dev/null 2>&1 || true
+  kubectl delete -f "$ROOT_DIR/platform/addons/monitoring/servicemonitors.yaml" --ignore-not-found >/dev/null 2>&1 || true
+  if kubectl get crd prometheuses.monitoring.coreos.com >/dev/null 2>&1; then
+    kubectl delete prometheus --all -n monitoring --ignore-not-found --timeout=2m >/dev/null 2>&1 || true
+  fi
   helm_uninstall_if_present dcgm-exporter monitoring
   helm_uninstall_if_present kube-prometheus-stack monitoring
 
-  echo "--> Removing PersistentVolumeClaims in non-system namespaces..."
+  echo "--> Removing PersistentVolumeClaims in non-system namespaces and waiting for EBS volume cleanup..."
   for ns in $(kubectl get ns -o jsonpath='{.items[*].metadata.name}' 2>/dev/null || true); do
     case "$ns" in
       kube-system|kube-public|kube-node-lease) continue ;;
       *) kubectl delete pvc --all -n "$ns" --ignore-not-found --timeout=3m >/dev/null 2>&1 || true ;;
     esac
+  done
+  pv_deadline=$((SECONDS + 180))
+  while true; do
+    pv_left="$(kubectl get pv --no-headers 2>/dev/null | wc -l | tr -d ' ')"
+    if [ "$pv_left" = "0" ]; then
+      break
+    fi
+    if [ "$SECONDS" -ge "$pv_deadline" ]; then
+      echo "WARNING: ${pv_left} PersistentVolume(s) still releasing after 3 minutes." >&2
+      kubectl get pv >&2 || true
+      break
+    fi
+    echo "    Waiting for ${pv_left} PersistentVolume(s) / EBS volume(s) to delete..."
+    sleep 5
   done
 
   if kubectl get crd nodepools.karpenter.sh >/dev/null 2>&1; then

@@ -1,0 +1,236 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Gateway Spend Attribution (LiteLLM Postgres & Prometheus)",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "collapsed": false
+    },
+    {
+      "id": 2,
+      "type": "table",
+      "title": "Spend by AI Feature (LiteLLM Postgres)",
+      "datasource": { "type": "postgres", "uid": "litellm-postgres" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 1 },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COALESCE(vt.key_alias, sl.api_key) AS feature, COUNT(*) AS requests, SUM(COALESCE(sl.prompt_tokens, 0)) AS prompt_tokens, SUM(COALESCE(sl.completion_tokens, 0)) AS completion_tokens, ROUND(SUM(COALESCE(sl.spend, 0))::numeric, 6) AS spend_usd FROM \"LiteLLM_SpendLogs\" sl LEFT JOIN \"LiteLLM_VerificationToken\" vt ON sl.api_key = vt.token WHERE $__timeFilter(sl.\"startTime\") GROUP BY 1 ORDER BY spend_usd DESC;"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "table",
+      "title": "Spend by Customer (end_user, LiteLLM Postgres)",
+      "datasource": { "type": "postgres", "uid": "litellm-postgres" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 1 },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COALESCE(NULLIF(sl.end_user, ''), 'unattributed') AS customer_id, COUNT(*) AS requests, SUM(COALESCE(sl.total_tokens, 0)) AS total_tokens, ROUND(SUM(COALESCE(sl.spend, 0))::numeric, 6) AS spend_usd FROM \"LiteLLM_SpendLogs\" sl WHERE $__timeFilter(sl.\"startTime\") GROUP BY 1 ORDER BY spend_usd DESC;"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Gateway Spend & Request Rate (Prometheus)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 6, "w": 24, "x": 0, "y": 8 },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (api_key_alias) (rate(litellm_proxy_total_requests_metric_total[1m]))",
+          "legendFormat": "req/s {{api_key_alias}}"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (api_key_alias) (increase(litellm_spend_metric_total[5m]))",
+          "legendFormat": "spend 5m ($) {{api_key_alias}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "row",
+      "title": "GPU Profiling Telemetry (DCGM Custom Counters)",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 14 },
+      "collapsed": false
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "GPU SM Active, Tensor Pipe Active & DRAM Active (DCGM Profiling)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 15 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "avg by (gpu, Hostname) (DCGM_FI_PROF_SM_ACTIVE)",
+          "legendFormat": "SM Active (gpu {{gpu}})"
+        },
+        {
+          "refId": "B",
+          "expr": "avg by (gpu, Hostname) (DCGM_FI_PROF_PIPE_TENSOR_ACTIVE)",
+          "legendFormat": "Tensor Pipe Active (gpu {{gpu}})"
+        },
+        {
+          "refId": "C",
+          "expr": "avg by (gpu, Hostname) (DCGM_FI_PROF_DRAM_ACTIVE)",
+          "legendFormat": "DRAM Active (gpu {{gpu}})"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "GPU Power Draw (W) & Framebuffer Memory Used (MiB)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 15 },
+      "fieldConfig": {
+        "defaults": { "unit": "watt" },
+        "overrides": [
+          {
+            "matcher": { "id": "byRegexp", "options": "VRAM.*" },
+            "properties": [
+              { "id": "unit", "value": "decmbytes" },
+              { "id": "custom.axisPlacement", "value": "right" }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "avg by (gpu, Hostname) (DCGM_FI_DEV_POWER_USAGE)",
+          "legendFormat": "Power W (gpu {{gpu}})"
+        },
+        {
+          "refId": "B",
+          "expr": "avg by (gpu, Hostname) (DCGM_FI_DEV_FB_USED)",
+          "legendFormat": "VRAM Used MiB (gpu {{gpu}})"
+        },
+        {
+          "refId": "C",
+          "expr": "avg by (gpu, Hostname) (DCGM_FI_DEV_FB_FREE)",
+          "legendFormat": "VRAM Free MiB (gpu {{gpu}})"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "row",
+      "title": "vLLM Engine Latency, Queueing, KV Cache & Prefix Caching",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 22 },
+      "collapsed": false
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "vLLM Time to First Token (p95 & p50)",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 23 },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket[5m])))",
+          "legendFormat": "TTFT p95"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket[5m])))",
+          "legendFormat": "TTFT p50"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "vLLM Waiting & Running Requests",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 23 },
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0 }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(vllm:num_requests_running)",
+          "legendFormat": "Running Requests"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(vllm:num_requests_waiting)",
+          "legendFormat": "Waiting Requests"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "vLLM KV Cache Usage & Preemptions",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 30 },
+      "fieldConfig": {
+        "defaults": { "unit": "percentunit", "min": 0, "max": 1 },
+        "overrides": [
+          {
+            "matcher": { "id": "byName", "options": "Preemptions / min" },
+            "properties": [
+              { "id": "unit", "value": "short" },
+              { "id": "custom.axisPlacement", "value": "right" }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "avg(vllm:kv_cache_usage_perc) or avg(vllm:gpu_cache_usage_perc)",
+          "legendFormat": "KV Cache Usage"
+        },
+        {
+          "refId": "B",
+          "expr": "sum(increase(vllm:num_preemptions_total[1m]))",
+          "legendFormat": "Preemptions / min"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "vLLM Prefix-Cache Hit Rate",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 30 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 }, "overrides": [] },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(vllm:prefix_cache_hits_total[5m])) / clamp_min(sum(rate(vllm:prefix_cache_queries_total[5m])), 1)",
+          "legendFormat": "Prefix-Cache Hit Rate"
+        }
+      ]
+    }
+  ],
+  "refresh": "15s",
+  "schemaVersion": 39,
+  "tags": ["eks-llm-inference-platform", "vllm", "dcgm", "litellm"],
+  "templating": { "list": [] },
+  "time": { "from": "now-1h", "to": "now" },
+  "title": "EKS LLM Inference Platform — Spend, GPU Profiling & vLLM",
+  "uid": "eks-llm-platform-overview",
+  "version": 1
+}

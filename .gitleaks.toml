@@ -14,6 +14,7 @@ description = "Ignore git-ignored local build/cache/state directories and files 
 paths = [
   '''(^|/)\.terraform/''',
   '''(^|/)\.venv/''',
+  '''(^|/)\.runtime/''',
   '''(^|/)terraform\.tfstate(\.backup)?$''',
   '''(^|/)\.env$''',
 ]

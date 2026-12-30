@@ -1,0 +1,153 @@
+# Pinned Helm chart: prometheus-community/kube-prometheus-stack version 96.13.1
+# Sized lean for 2x t3.medium system nodes with every container image pinned by SHA-256 digest.
+
+fullnameOverride: kube-prometheus-stack
+
+defaultRules:
+  create: false
+
+alertmanager:
+  enabled: false
+
+kubeControllerManager:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
+coreDns:
+  enabled: false
+nodeExporter:
+  enabled: false
+
+kube-state-metrics:
+  image:
+    registry: registry.k8s.io
+    repository: kube-state-metrics/kube-state-metrics
+    tag: v2.21.0
+    sha: f087de8d12aa88c73469aaec9e72371c299bab95ee662144ba7a31ce848b0b47
+  nodeSelector:
+    workload: system
+  resources:
+    requests:
+      cpu: 25m
+      memory: 64Mi
+    limits:
+      cpu: 100m
+      memory: 192Mi
+
+prometheusOperator:
+  nodeSelector:
+    workload: system
+  image:
+    registry: quay.io
+    repository: prometheus-operator/prometheus-operator
+    tag: v0.96.0
+    sha: a723905fc35f36f63aad2cfbf2487d284fc0f5250ab64995581798a4750aabb0
+  prometheusConfigReloader:
+    image:
+      registry: quay.io
+      repository: prometheus-operator/prometheus-config-reloader
+      tag: v0.96.0
+      sha: 02d6d5a3370df886addab82bc6c117c7b103899964e886d919a12bdd3a775a2d
+  admissionWebhooks:
+    patch:
+      nodeSelector:
+        workload: system
+      image:
+        registry: ghcr.io
+        repository: jkroepke/kube-webhook-certgen
+        tag: 1.11.4
+        sha: 47ee819f8729d47e80fb1b030e1e28e751b78e77422192bbc929dc87ab01136d
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 250m
+      memory: 384Mi
+
+prometheus:
+  prometheusSpec:
+    image:
+      registry: quay.io
+      repository: prometheus/prometheus
+      tag: v3.17.0-distroless
+      sha: 733d21052814f68f8d65a336342f7f6e946a9c0575cf5a61da8a5f81dec9dba7
+    nodeSelector:
+      workload: system
+    retention: 24h
+    scrapeInterval: 15s
+    evaluationInterval: 15s
+    # Discover ServiceMonitors across monitoring, inference, and gateway namespaces.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    serviceMonitorNamespaceSelector: {}
+    podMonitorSelectorNilUsesHelmValues: false
+    resources:
+      requests:
+        cpu: 150m
+        memory: 512Mi
+      limits:
+        cpu: 750m
+        memory: 1536Mi
+
+grafana:
+  enabled: true
+  defaultDashboardsEnabled: false
+  nodeSelector:
+    workload: system
+  image:
+    registry: docker.io
+    repository: grafana/grafana
+    tag: 13.4.1-distroless
+    sha: f7c88e29d25c4fa73c4fdce494830fa7141a7ade75d1afcb03df277590eddf4c
+  testFramework:
+    enabled: false
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  sidecar:
+    image:
+      registry: quay.io
+      repository: kiwigrid/k8s-sidecar
+      tag: 2.20.1
+      sha: 3260acaa04490c2dcab11f08040cf4267ee7212a4320d8e86f608ee51078ca42
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: monitoring
+    datasources:
+      enabled: true
+      defaultDatasourceEnabled: true
+      uid: prometheus
+  additionalDataSources:
+    - name: LiteLLM Postgres
+      uid: litellm-postgres
+      type: postgres
+      access: proxy
+      url: postgres.gateway.svc.cluster.local:5432
+      user: litellm
+      secureJsonData:
+        password: "$__env{LITELLM_POSTGRES_PASSWORD}"
+      jsonData:
+        database: litellm
+        sslmode: disable
+        postgresVersion: 1700
+        timescaledb: false
+  envValueFrom:
+    LITELLM_POSTGRES_PASSWORD:
+      secretKeyRef:
+        name: grafana-litellm-db
+        key: postgres_password
+        optional: true
